@@ -153,7 +153,14 @@ namespace AssetExporter
 			}
 			else
 			{
-				std::cout << "[INX]   motion -> (empty, no bone file)\n";
+				if (bonePath.empty())
+				{
+					std::filesystem::path linked;
+					bonePath = ResolveMotionLink(inputPath, linked);
+					if (motionInx.empty()) motionInx = linked;
+				}
+				std::cout << "[INX]   motion -> "
+				          << (bonePath.empty() ? "(empty, no bone file)" : bonePath.string()) << "\n";
 			}
 
 			if (!rawSubModel.empty() && subModelPath.empty())

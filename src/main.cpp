@@ -1,6 +1,7 @@
 #include "LoadedScene.h"
 #include "legacy_loader/AnimationLoader.h"
 #include "legacy_loader/LegacyFormats.h"
+#include "legacy_loader/PathResolver.h"
 #include "legacy_loader/LegacyAssetLoader.h"
 #include "writer/TinyGltfWriter.h"
 
@@ -564,7 +565,15 @@ namespace
 		}
 		else
 		{
-			boneSmbPath = FindBoneSmb(inputDir, cls.ArmorPrefix, motionInxPath, bipStem);
+			// Knight and Atalanta share skeletons across families. Prefer the
+			// explicit motion link before trying a filename-based guess.
+			const auto representative = inputDir / (hasOnlyBody ? onlyBody : hasOnlyHead ? onlyHead :
+				std::string(cls.ArmorPrefix) + "001.inx");
+			boneSmbPath = AssetExporter::ResolveMotionLink(representative, motionInxPath);
+			if (boneSmbPath.empty())
+				boneSmbPath = FindBoneSmb(inputDir, cls.ArmorPrefix, motionInxPath, bipStem);
+			else
+				bipStem = boneSmbPath.stem().string();
 			if (boneSmbPath.empty())
 			{
 				std::cerr << "  [warn] No bone SMB found for class " << cls.Name

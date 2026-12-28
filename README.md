@@ -112,6 +112,13 @@ grandes. Essa implementação não simula animação de UV nem operações aditi
 
 ### Animações modulares
 
+O modo `--player` usa o vínculo `szLinkFile` do INX selecionado ou da
+armadura 001 da classe para localizar o INX de movimentos e seu esqueleto.
+Knight usa `M1Bip.inx` e Atalanta usa `M2Bip.inx`. Sem um vínculo válido,
+o exportador tenta localizar o esqueleto pelo nome. A opção `--bones`
+tem prioridade. A exportação direta com `--input` também segue o vínculo
+quando o INX não indica um arquivo de movimento próprio.
+
 Quando o SMB principal contém todos os segmentos do INX, o modo `--player`
 gera `skeleton/base.glb` e `skeleton/weapon/armed_NN.glb` a partir dele.
 A numeração acompanha os segmentos extras em ordem crescente de MotionFrame.
