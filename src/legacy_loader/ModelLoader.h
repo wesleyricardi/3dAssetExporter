@@ -19,5 +19,6 @@ namespace AssetExporter
 		LoadedScene& scene,
 		std::string& error,
 		const LegacyAssetLoadOptions& options,
-		const std::map<std::string, BoneData>& boneMap);
+		const std::map<std::string, BoneData>& boneMap,
+		const std::vector<std::string>& secondaryObjects = {});
 }

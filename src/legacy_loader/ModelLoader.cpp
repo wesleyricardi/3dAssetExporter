@@ -2,6 +2,7 @@
 
 #include "TextureLoader.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -46,7 +47,8 @@ namespace AssetExporter
 		LoadedScene& scene,
 		std::string& error,
 		const LegacyAssetLoadOptions& options,
-		const std::map<std::string, BoneData>& boneMap)
+		const std::map<std::string, BoneData>& boneMap,
+		const std::vector<std::string>& secondaryObjects)
 	{
 		scene.Name = inputPath.stem().string();
 
@@ -127,9 +129,13 @@ namespace AssetExporter
 				static_cast<std::size_t>(numScl) * 16 +
 				static_cast<std::size_t>(numUnk) * 64;
 
-			if (numVertex <= 0 || numFaces <= 0)
+			char objectName[33] = {};
+			std::memcpy(objectName, objHeader.data() + 172, 32);
+			const bool secondary = std::any_of(secondaryObjects.begin(), secondaryObjects.end(),
+				[&](const std::string& name) { return _stricmp(name.c_str(), objectName) == 0; });
+			if (secondary || numVertex <= 0 || numFaces <= 0)
 			{
-				// Object has no geometry; skip its data sections.
+				// Even skipped LODs have a complete set of data blocks.
 				const std::size_t skipSize =
 					static_cast<std::size_t>(numVertex) * 24 +
 					static_cast<std::size_t>(numFaces) * 36 +
@@ -228,6 +234,15 @@ namespace AssetExporter
 				if (options.OnlyMaterialIndex >= 0 && localMat != options.OnlyMaterialIndex)
 				{
 					continue;
+				}
+
+				// RenderD3D skips empty slots. A missing file or an animated
+				// texture is different from a slot with no texture references.
+				if (!options.IncludeHiddenFaces && localMat >= 0 && localMat < static_cast<int>(modelMats.size()))
+				{
+					const auto& header = modelMats[localMat].Header;
+					if (header.TextureCounter == 0 && header.AnimTexCounter == 0)
+						continue;
 				}
 
 				const int exportedIdx =
@@ -397,6 +412,13 @@ namespace AssetExporter
 			}
 		}
 
+		if (std::none_of(mesh.Primitives.begin(), mesh.Primitives.end(),
+			[](const LoadedPrimitive& p) { return !p.Indices.empty(); }))
+		{
+			error = "No renderable triangles in " + inputPath.string() +
+				(hasBones ? ". Check material and LOD filters." : ". For skinned models supply --bones <file.smb>.");
+			return false;
+		}
 		scene.Meshes.push_back(std::move(mesh));
 
 		LoadedNode rootNode;

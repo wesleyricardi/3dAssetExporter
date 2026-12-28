@@ -583,6 +583,8 @@ namespace
 
 		// Load options shared by all exports.
 		AssetExporter::LegacyAssetLoadOptions exportOptions;
+		exportOptions.IncludeAllLods = HasFlag(argc, argv, "--all-lods");
+		exportOptions.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
 		exportOptions.BoneFilePath      = boneSmbPath;
 		exportOptions.MotionInxFilePath = motionInxPath;
 
@@ -913,6 +915,7 @@ namespace
 	void PrintUsage()
 	{
 		std::cout << "AssetExporter offline\n\n";
+		std::cout << "Model flags (single or player): --all-lods --include-hidden\n";
 		std::cout << "Single asset:\n";
 		std::cout << "  AssetExporter --input <asset> --output <asset.glb>\n";
 		std::cout << "  AssetExporter --input <model.smd> --output <out.glb> --bones <skeleton.smb>\n";
@@ -1011,6 +1014,8 @@ int main(int argc, char** argv)
 
 		AssetExporter::LegacyAssetLoader loader;
 		AssetExporter::LegacyAssetLoadOptions loadOptions;
+		loadOptions.IncludeAllLods = HasFlag(argc, argv, "--all-lods");
+		loadOptions.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
 		loadOptions.FlipWinding                  = HasFlag(argc, argv, "--flip-winding");
 		loadOptions.IgnoreTexLink                = HasFlag(argc, argv, "--ignore-texlink");
 		loadOptions.UseDiagnosticCheckerTexture  = HasFlag(argc, argv, "--diagnostic-checker-texture");

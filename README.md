@@ -67,3 +67,11 @@ Use `--collision-output mapa-col.glb` para exportar as faces com o bit
 `SMMAT_STAT_CHECK_FACE`, inclusive pisos visíveis. Para manter o comportamento
 antigo de exportar apenas paredes invisíveis, acrescente `--collision-walls-only`.
 O filtro de material visual não limita a malha de colisão.
+
+### Visibilidade de modelos
+
+O carregamento de INX exclui objetos exclusivos dos níveis de detalhe secundários.
+Use `--all-lods` para inspecionar todos os níveis juntos. Um SMD avulso não
+possui a seleção de grupos do INX. Objetos compartilhados são mantidos.
+`--include-hidden` inclui faces de materiais sem referências estáticas nem
+animadas. Ambas as opções funcionam também em `--player`.

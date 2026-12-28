@@ -8,6 +8,7 @@
 #include "StageLoader.h"
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -36,6 +37,7 @@ namespace AssetExporter
 		std::transform(inputExtension.begin(), inputExtension.end(), inputExtension.begin(),
 			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
+		std::vector<std::string> secondaryObjects;
 		std::filesystem::path modelPath    = inputPath;
 		std::filesystem::path bonePath     = options.BoneFilePath;
 		std::filesystem::path subModelPath = options.SubModelPath;
@@ -67,6 +69,35 @@ namespace AssetExporter
 			if (inxFileSize == kFullModelInfoSize)
 			{
 				inxFile.read(szSubModelFile, 64);
+			}
+
+			// Three smMODELINFO groups at 0xC0: count followed by four 16-byte names.
+			// Keep shared objects and helpers absent from all groups.
+			if (!options.IncludeAllLods && inxFileSize >= 192 + 3 * 68)
+			{
+				inxFile.seekg(192);
+				std::vector<std::string> primary;
+				for (int group = 0; group < 3; ++group)
+				{
+					std::int32_t count = 0;
+					char names[4][16] = {};
+					if (!inxFile.read(reinterpret_cast<char*>(&count), sizeof(count)) ||
+						!inxFile.read(&names[0][0], sizeof(names)) || count < 0 || count > 4)
+					{
+						secondaryObjects.clear();
+						break;
+					}
+					for (int i = 0; i < count; ++i)
+					{
+						std::string name(names[i], strnlen(names[i], sizeof(names[i])));
+						if (name.empty()) continue;
+						if (group == 0)
+							primary.push_back(name);
+						else if (!primary.empty() && std::none_of(primary.begin(), primary.end(),
+							[&](const std::string& other) { return _stricmp(name.c_str(), other.c_str()) == 0; }))
+							secondaryObjects.push_back(name);
+					}
+				}
 			}
 
 			std::cout << "[INX] " << inputPath.filename().string()
@@ -182,7 +213,7 @@ namespace AssetExporter
 
 		if (std::strncmp(fileHeader.Header, kModelHeader, sizeof(kModelHeader) - 1) == 0)
 		{
-			if (!LoadModel(modelPath, fileHeader, reader, scene, error, options, boneMap))
+			if (!LoadModel(modelPath, fileHeader, reader, scene, error, options, boneMap, secondaryObjects))
 				return false;
 
 			// Player characters have a sub-model (head/face mesh) stored in szSubModelFile.

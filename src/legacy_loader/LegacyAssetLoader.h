@@ -10,6 +10,8 @@ namespace AssetExporter
 	struct LegacyAssetLoadOptions
 	{
 		bool FlipWinding = false;
+		bool IncludeAllLods = false;
+		bool IncludeHiddenFaces = false;
 		bool IgnoreTexLink = false;
 		bool UseDiagnosticCheckerTexture = false;
 		bool UseDiagnosticSolidTexture = false;
