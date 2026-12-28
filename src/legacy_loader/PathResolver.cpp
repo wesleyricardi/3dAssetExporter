@@ -13,6 +13,8 @@ namespace AssetExporter
 			{
 				return current;
 			}
+			if (current == current.parent_path())
+				break;
 		}
 
 		return inputPath.parent_path();

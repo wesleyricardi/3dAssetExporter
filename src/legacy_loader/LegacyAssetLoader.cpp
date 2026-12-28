@@ -54,9 +54,9 @@ namespace AssetExporter
 			const auto inxFileSize = static_cast<std::size_t>(inxFile.tellg());
 			inxFile.seekg(0, std::ios::beg);
 
-			char szModelFile[64]    = {};
-			char szMotionFile[64]   = {};
-			char szSubModelFile[64] = {};
+			char szModelFile[65]    = {};
+			char szMotionFile[65]   = {};
+			char szSubModelFile[65] = {};
 			inxFile.read(szModelFile,  64);
 			inxFile.read(szMotionFile, 64);
 
@@ -87,14 +87,18 @@ namespace AssetExporter
 			const std::string rawMotion   = szMotionFile[0]   ? ChangeExtension(szMotionFile,   ".smb") : "";
 			const std::string rawSubModel = szSubModelFile[0] ? ChangeExtension(szSubModelFile, ".smd") : "";
 
-			if (!rawModel.empty())
+			if (rawModel.empty())
 			{
-				const std::filesystem::path resolved = ResolveLegacyPath(inputPath, rawModel);
-				if (!resolved.empty())
-					modelPath = resolved;
-				std::cout << "[INX]   model -> "
-				          << (resolved.empty() ? "NOT FOUND (" + rawModel + ")" : resolved.string()) << "\n";
+				error = "Empty model reference in INX: " + inputPath.string();
+				return false;
 			}
+			modelPath = ResolveLegacyPath(inputPath, rawModel);
+			if (modelPath.empty())
+			{
+				error = "Model not found for INX " + inputPath.string() + ": " + rawModel;
+				return false;
+			}
+			std::cout << "[INX]   model -> " << modelPath.string() << "\n";
 
 			if (!rawMotion.empty() && bonePath.empty())
 			{
