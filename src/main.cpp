@@ -444,6 +444,7 @@ namespace
 			if (!entry.is_regular_file()) continue;
 			const std::string ext = StrToLower(entry.path().extension().string());
 			if (ext != ".inf" && ext != ".inx") continue;
+			if (AssetExporter::PreferHeadInx(entry.path()) != entry.path()) continue;
 
 			const std::string stem = StrToLower(entry.path().stem().string());
 
@@ -580,7 +581,7 @@ namespace
 			// explicit motion link before trying a filename-based guess.
 			const auto representative = inputDir / (hasOnlyBody ? onlyBody : hasOnlyHead ? onlyHead :
 				std::string(cls.ArmorPrefix) + "001.inx");
-			boneSmbPath = AssetExporter::ResolveMotionLink(representative, motionInxPath);
+			boneSmbPath = AssetExporter::ResolveMotionLink(AssetExporter::PreferHeadInx(representative), motionInxPath);
 			if (boneSmbPath.empty())
 				boneSmbPath = FindBoneSmb(inputDir, cls.ArmorPrefix, motionInxPath, bipStem);
 			else

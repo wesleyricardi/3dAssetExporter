@@ -90,6 +90,12 @@ possui a seleção de grupos do INX. Objetos compartilhados são mantidos.
 `--include-hidden` inclui faces de materiais sem referências estáticas nem
 animadas. Ambas as opções funcionam também em `--player`.
 
+O lote de cabeças usa o INX quando há um INF com o mesmo nome. Quando
+só existe o INF, o exportador lê as referências de modelo, níveis de
+detalhe e movimentos do formato de cabeça em coreano (CP949) do cliente.
+Por exemplo, `--class 3 --only-head Tmh-C01c.inf` usa o modelo TmhC01c
+e o esqueleto M4.
+
 ### Eventos de animação
 
 Cada animação recortada pelo INX inclui `extras.inxEntry` (índice original),

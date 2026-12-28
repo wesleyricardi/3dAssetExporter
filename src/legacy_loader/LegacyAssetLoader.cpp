@@ -44,7 +44,32 @@ namespace AssetExporter
 		std::filesystem::path motionInx = options.MotionInxFilePath;
 		std::filesystem::path subModelPath = options.SubModelPath;
 
-		if (inputExtension == ".inx")
+		if (inputExtension == ".inf")
+		{
+			const auto compiled = PreferHeadInx(inputPath);
+			if (compiled != inputPath) return Load(compiled, scene, error, options);
+			auto head = ReadHeadInf(inputPath);
+			if (head.Model.empty())
+			{
+				error = "Missing head model reference in INF: " + inputPath.string();
+				return false;
+			}
+			const auto model = std::filesystem::path(head.Model).replace_extension(".smd").string();
+			modelPath = ResolveLegacyPath(inputPath, model);
+			if (modelPath.empty())
+			{
+				error = "Model not found for INF " + inputPath.string() + ": " + model;
+				return false;
+			}
+			if (!options.IncludeAllLods) secondaryObjects = std::move(head.Secondary);
+			if (bonePath.empty())
+			{
+				std::filesystem::path linked;
+				bonePath = ResolveMotionLink(inputPath, linked);
+				if (motionInx.empty()) motionInx = linked;
+			}
+		}
+		else if (inputExtension == ".inx")
 		{
 			std::ifstream inxFile(inputPath, std::ios::binary);
 			if (!inxFile.is_open())
