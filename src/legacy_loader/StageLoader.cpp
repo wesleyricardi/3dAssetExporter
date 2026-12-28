@@ -27,7 +27,8 @@ namespace AssetExporter
 			const LegacyStageVertex& c,
 			const LegacyTexLink* texLink,
 			const bool flipWinding,
-			const bool ignoreTexLink)
+			const bool ignoreTexLink,
+			bool includeUV = true)
 		{
 			const LegacyPoint3D pa = ConvertStagePoint(a);
 			const LegacyPoint3D pb = ConvertStagePoint(b);
@@ -80,6 +81,7 @@ namespace AssetExporter
 				primitive.Normals.push_back(ny);
 				primitive.Normals.push_back(nz);
 
+				if (!includeUV) continue;
 				if (!ignoreTexLink && texLink)
 				{
 					primitive.TexCoords0.push_back(texLink->u[index]);
@@ -229,30 +231,20 @@ namespace AssetExporter
 				continue;
 			}
 
-			// Route collision-wall faces to the collision scene, never to the visual scene.
-			// Checked before OnlyMaterialIndex so collision geometry is always excluded from
-			// the visual GLB regardless of debug filter state.
-			const bool faceIsCollision =
-				legacyMaterialIndex >= 0 &&
-				legacyMaterialIndex < static_cast<int>(isCollisionMaterial.size()) &&
-				isCollisionMaterial[static_cast<std::size_t>(legacyMaterialIndex)];
-
-			if (faceIsCollision)
+			// The renderer hides walls, but movement also checks visible floors.
+			const auto index = static_cast<std::size_t>(legacyMaterialIndex);
+			const bool wall = index < isCollisionMaterial.size() && isCollisionMaterial[index];
+			constexpr int kCheckFace = 0x01; // SMMAT_STAT_CHECK_FACE
+			const bool solid = index < parsedMaterials.size() &&
+				(parsedMaterials[index].Header.MeshState & kCheckFace) != 0;
+			if (options.CollisionOutput && (options.CollisionWallsOnly ? wall : solid))
 			{
-				if (options.CollisionOutput != nullptr)
-				{
-					// Append positions and normals only; no UV needed for collision geometry.
-					AppendVertex(
-						options.CollisionOutput->Meshes[0].Primitives[0],
-						vertices[face.Vertex[0]],
-						vertices[face.Vertex[1]],
-						vertices[face.Vertex[2]],
-						nullptr,           // no texLink — UV not needed for collision
-						options.FlipWinding,
-						true);             // IgnoreTexLink
-				}
-				continue;
+				AppendVertex(options.CollisionOutput->Meshes[0].Primitives[0],
+					vertices[face.Vertex[0]], vertices[face.Vertex[1]], vertices[face.Vertex[2]],
+					nullptr, options.FlipWinding, true, false);
 			}
+			if (wall)
+				continue;
 
 			if (options.OnlyMaterialIndex >= 0 && legacyMaterialIndex != options.OnlyMaterialIndex)
 			{

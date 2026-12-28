@@ -60,3 +60,10 @@ Compilacao:
 ```bat
 cmd /c scripts\vscode-msbuild.cmd Build DebugClient
 ```
+
+### Colisão de mapas
+
+Use `--collision-output mapa-col.glb` para exportar as faces com o bit
+`SMMAT_STAT_CHECK_FACE`, inclusive pisos visíveis. Para manter o comportamento
+antigo de exportar apenas paredes invisíveis, acrescente `--collision-walls-only`.
+O filtro de material visual não limita a malha de colisão.

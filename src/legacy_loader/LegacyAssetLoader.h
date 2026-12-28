@@ -27,12 +27,8 @@ namespace AssetExporter
 		// For player character INX files this is auto-detected from szSubModelFile at offset 128.
 		// Set this to override or supply the sub-model path when loading a bare SMD/INX.
 		std::filesystem::path SubModelPath;
-		// Optional: if non-null, stage geometry classified as collision-only (materials
-		// marked with the legacy "wall:" script / sMATS_SCRIPT_NOTVIEW) is routed here
-		// instead of the visual scene. The collision scene contains positions and normals
-		// but no textures or UV data, matching the data actually used by the legacy
-		// triangle-level collision system (smStage3d.cpp: GetTriangleImact, smGetThroughPlane).
-		// Applies only to stage SMD files; character/item SMDs are unaffected.
+		// Physical collision uses MeshState, independently of visibility.
+		bool CollisionWallsOnly = false;
 		LoadedScene* CollisionOutput = nullptr;
 	};
 

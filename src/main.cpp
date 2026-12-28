@@ -918,7 +918,7 @@ namespace
 		std::cout << "  AssetExporter --input <model.smd> --output <out.glb> --bones <skeleton.smb>\n";
 		std::cout << "  AssetExporter --input <model.inx> --output <out.glb>\n";
 		std::cout << "  AssetExporter --input <body.smd>  --output <out.glb> --sub-model <head.smd>\n";
-		std::cout << "  AssetExporter --input <stage.smd> --output <stage.glb> --collision-output <col.glb>\n";
+		std::cout << "  AssetExporter --input <stage.smd> --output <stage.glb> --collision-output <col.glb> [--collision-walls-only]\n";
 		std::cout << "  [flags] --flip-winding --omit-normals --force-opaque --ignore-texlink\n";
 		std::cout << "          --no-textures --no-animation --no-skin --diagnostic-checker-texture\n";
 		std::cout << "          --diagnostic-solid-texture --diagnostic-double-sided\n";
@@ -1031,6 +1031,7 @@ int main(int argc, char** argv)
 
 		std::string collisionOutputValue;
 		AssetExporter::LoadedScene collisionScene;
+		loadOptions.CollisionWallsOnly = HasFlag(argc, argv, "--collision-walls-only");
 		if (ReadArgument(argc, argv, "--collision-output", collisionOutputValue) && !collisionOutputValue.empty())
 			loadOptions.CollisionOutput = &collisionScene;
 
