@@ -1,5 +1,6 @@
 #include "LegacyAssetLoader.h"
 
+#include "AnimationLoader.h"
 #include "BinaryReader.h"
 #include "BoneLoader.h"
 #include "LegacyFormats.h"
@@ -40,6 +41,7 @@ namespace AssetExporter
 		std::vector<std::string> secondaryObjects;
 		std::filesystem::path modelPath    = inputPath;
 		std::filesystem::path bonePath     = options.BoneFilePath;
+		std::filesystem::path motionInx = options.MotionInxFilePath;
 		std::filesystem::path subModelPath = options.SubModelPath;
 
 		if (inputExtension == ".inx")
@@ -135,7 +137,13 @@ namespace AssetExporter
 			{
 				const std::filesystem::path resolved = ResolveLegacyPath(inputPath, rawMotion);
 				if (!resolved.empty())
+				{
 					bonePath = resolved;
+					// M1Bip.inx references m1.smb. Its own clips take precedence
+					// over any unrelated INX files sharing the bone directory.
+					if (motionInx.empty() && !ReadAnimClipsFromInx(inputPath).empty())
+						motionInx = inputPath;
+				}
 				std::cout << "[INX]   motion -> "
 				          << (resolved.empty() ? "NOT FOUND (" + rawMotion + ")" : resolved.string()) << "\n";
 			}
@@ -188,7 +196,7 @@ namespace AssetExporter
 				scene,
 				boneMap,
 				boneError,
-				options.MotionInxFilePath,
+				motionInx,
 				options.MotionFileFilter,
 				options.MotionFileFilterMax))
 			{

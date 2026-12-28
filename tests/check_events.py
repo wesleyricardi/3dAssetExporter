@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
     inx = root / "M1Bip.inx"
     clips = export("M1Bip", "--motion-ini", inx)
     raw = inx.read_bytes()
-    assert len(clips) > 10
+    assert len(clips) == 170
+    assert export("M1Bip") == clips
     events = 0
     for index, extras in clips.items():
         base = 396 + 172 * index
