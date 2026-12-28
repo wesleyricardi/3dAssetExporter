@@ -337,8 +337,15 @@ namespace AssetExporter
 				bd.usesWorldRot = (drx*drx + dry*dry + drz*drz) < 1.0f;
 			}
 
-			boneMap[name] = bd;
-			nameToNodeIndex[name] = nodeIndex;
+			// Rigid stages use the same file for tracks and meshes. Names can
+			// repeat, so only hierarchy references require a unique name.
+			boneMap[stageObject ? std::to_string(objIdx) : name] = bd;
+			if (stageObject && nameToNodeIndex.count(name))
+			{
+				nameToNodeIndex[name] = -1;
+				scene.Nodes[nodeIndex].Name += "_" + std::to_string(objIdx);
+			}
+			else nameToNodeIndex[name] = nodeIndex;
 
 			BoneEntry entry;
 			entry.Name = name;
@@ -356,6 +363,11 @@ namespace AssetExporter
 			if (!entry.ParentName.empty())
 			{
 				const auto it = nameToNodeIndex.find(entry.ParentName);
+				if (stageObject && it != nameToNodeIndex.end() && it->second < 0)
+				{
+					error = "Ambiguous stage parent: " + entry.ParentName;
+					return false;
+				}
 				if (it != nameToNodeIndex.end() && it->second != entry.NodeIndex)
 				{
 					scene.Nodes[static_cast<std::size_t>(entry.NodeIndex)].ParentIndex = it->second;
@@ -584,7 +596,7 @@ namespace AssetExporter
 
 			const std::string name(nodeName);
 			const auto nodeIt = nameToNodeIndex.find(name);
-			const int nodeIdx = (nodeIt != nameToNodeIndex.end()) ? nodeIt->second : -1;
+			const int nodeIdx = stageObject ? objIdx : ((nodeIt != nameToNodeIndex.end()) ? nodeIt->second : -1);
 
 			// TmRot: int32 frame + float x,y,z,w (20 bytes each).
 			// We only need the frame times here; actual rotations come from TmPrevRot below.

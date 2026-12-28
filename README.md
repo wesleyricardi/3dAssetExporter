@@ -228,3 +228,27 @@ Quando o SMB principal contém todos os segmentos do INX, o modo `--player`
 gera `skeleton/base.glb` e `skeleton/weapon/armed_NN.glb` a partir dele.
 A numeração acompanha os segmentos extras em ordem crescente de MotionFrame.
 Ela não corresponde necessariamente ao sufixo de um arquivo avulso de arma.
+
+## Pacotes de mapas
+
+A partir da raiz que contém `AssetExporter`, `source` e `client`, com Python 3.10+ e o executável Release, rode no PowerShell
+
+```powershell
+$exe = "AssetExporter/build/AssetExporter/Release/AssetExporter.exe"
+python AssetExporter/tools/export_map.py --list
+python AssetExporter/tools/export_map.py --exe $exe --map 3 --output exports/teste-ricarten
+python AssetExporter/tools/export_map.py --exe $exe --all --output exports/teste-mapas
+python AssetExporter/tests/check_map_package.py exports/teste-mapas
+```
+
+Use uma pasta de saída nova. Se o script estiver ao lado de `AssetExporter.exe`, pode omitir `--exe`. Use `--client` e `--source` para alterar as pastas padrão `client` e `source/src/master`. A leitura de `field.cpp` considera o perfil Brasil com Moryon e sem World Cup. Ela reconhece as chamadas usadas nesse código. Outras variantes do pré-processador e expressões C++ exigem revisão.
+
+O lote cria uma pasta por código de campo e registra falhas e avisos em `report.json`. O código de saída fica diferente de zero se algum mapa falhar. Um aviso pode indicar objeto ausente, nível não resolvido ou efeito dependente do cliente. Revise os avisos antes de integrar.
+
+### Como carregar na engine
+
+1. Leia `map.json`. Instancie `terrain.glb` e os GLBs listados em `objects` na origem, mantendo suas transformações internas. Use `collision.glb` só na física. As coordenadas dos JSONs já estão no espaço do glTF, com Y para cima e Z invertido em relação ao cliente. Os objetos animados incluem peças rígidas e modelos com esqueleto SMB. Reproduza seus clipes em loop.
+2. Para o terreno, reproduza `UV_scroll` onde houver suporte a `KHR_animation_pointer` e `KHR_texture_transform`. Em outros casos, o shader pode ler `materials.json` e somar a U o valor `(floor(ms / stepMs) % periodSteps) * uPerStep`. Não aplique o movimento duas vezes. As camadas secundárias precisam de shader próprio com `TEXCOORD_1` e a operação legada. Ignore texturas com índice -1. Os PNGs de `textures/` correspondem a imagens do terreno. Cada objeto traz suas texturas embutidas.
+3. Aplique `lights.json` com posição, alcance e RGB legado. A máscara de bits inclui noite (1), lente (2), pulsação (4) e dinâmica (524288). Calibre a intensidade na engine. `environment.json` contém o centro, pontos iniciais, códigos de céu, música e horários. Os códigos são referências, sem trilha musical ou céu embutido.
+4. Use `portals.json` para conexões e destinos. `effects.json` distingue seleção de destino, efeito de retorno e vaga-lumes. Na floresta, durante a noite, teste se os bits indicados por `counterMask` no contador e por `timeMsMask` no relógio estão ambos zerados. Sorteie cada eixo com `(randomInt(0, randomModulus - 1) + offset) * scale` relativo ao jogador. Os PNGs e a sequência vêm dos recursos do cliente. Os tempos e modos de mistura seguem os valores originais. A trajetória e a simulação das partículas ainda precisam ser implementadas pela engine.
+5. Em `audio.json`, use as faixas ambientes de dia e noite e os emissores posicionais. Os WAVs referenciados ficam em `audio/`. O pacote inclui apenas recursos locais. Mantenha as saídas fora do repositório.

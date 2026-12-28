@@ -111,7 +111,7 @@ namespace AssetExporter
 
 	LoadedMaterial LoadSurfaceMaterial(
 		const std::filesystem::path& inputPath, const ParsedMaterial& source,
-		std::size_t index, LoadedScene& scene, const LegacyAssetLoadOptions& options)
+		std::size_t index, LoadedScene& scene, const LegacyAssetLoadOptions& options, bool stage)
 	{
 		LoadedMaterial material;
 		material.Name = "material_" + std::to_string(index);
@@ -151,6 +151,22 @@ namespace AssetExporter
 
 		const int textureIndex = LoadTexture(base, mask, scene);
 		material.BaseColorTextureIndex = textureIndex;
+
+		if (stage && !options.IgnoreTexLink && textureIndex >= 0)
+		{
+			for (int i = 0; i < 2 && i < static_cast<int>(source.TextureNames.size()); ++i)
+			{
+				material.Form[i] = source.Header.TextureFormState[i];
+				material.Operation[i] = source.Header.TextureStageState[i];
+			}
+			if (source.TextureNames.size() > 1 && (material.Form[0] || material.Form[1]) &&
+				std::filesystem::path(source.TextureNames[1]).has_extension())
+			{
+				const auto layer = ResolveLegacyPath(inputPath, source.TextureNames[1]);
+				if (std::filesystem::is_regular_file(layer))
+					material.LayerTextureIndex = LoadTexture(layer, {}, scene);
+			}
+		}
 
 		// Static multiplicative lightmaps use their own UVs. Ordinary duplicate
 		// diffuse slots (e.g. Cc008) must not darken the model a second time.

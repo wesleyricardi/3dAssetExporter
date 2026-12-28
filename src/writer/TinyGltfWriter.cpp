@@ -1,6 +1,7 @@
 #include "TinyGltfWriter.h"
 
 #include <tiny_gltf.h>
+#include <json.hpp>
 #include <stb_image_write.h>
 
 #include <algorithm>
@@ -19,6 +20,17 @@ namespace AssetExporter
 {
 	namespace
 	{
+		// Legacy labels can contain stray bytes from fixed-width ANSI fields.
+		// Sanitize only the display string, after all file and node lookups.
+		std::string GltfName(const std::string& value)
+		{
+			if (std::all_of(value.begin(), value.end(), [](unsigned char c) { return c < 128; }))
+				return value;
+			using Json = nlohmann::json;
+			const auto encoded = Json(value).dump(-1, ' ', false, Json::error_handler_t::replace);
+			return Json::parse(encoded).get<std::string>();
+		}
+
 		template <typename T>
 		void AppendRaw(std::vector<unsigned char>& buffer, const std::vector<T>& values)
 		{
@@ -218,7 +230,7 @@ namespace AssetExporter
 			for (const LoadedTexture& texture : scene.Textures)
 			{
 				tinygltf::Image image;
-				image.name = texture.Name;
+				image.name = GltfName(texture.Name);
 				image.width = texture.Width;
 				image.height = texture.Height;
 				image.component = texture.Components;
@@ -229,7 +241,7 @@ namespace AssetExporter
 				model.images.push_back(std::move(image));
 
 				tinygltf::Texture gltfTexture;
-				gltfTexture.name = texture.Name;
+				gltfTexture.name = GltfName(texture.Name);
 				gltfTexture.source = static_cast<int>(model.images.size() - 1);
 				gltfTexture.sampler = 0; // shared REPEAT sampler
 				model.textures.push_back(std::move(gltfTexture));
@@ -241,7 +253,7 @@ namespace AssetExporter
 			for (const LoadedMaterial& sourceMaterial : scene.Materials)
 			{
 				tinygltf::Material material;
-				material.name = sourceMaterial.Name;
+				material.name = GltfName(sourceMaterial.Name);
 				const double opacity = (embedTextures && !forceOpaque) ? sourceMaterial.Opacity : 1.0;
 				material.pbrMetallicRoughness.baseColorFactor = { 0.8, 0.8, 0.8, opacity };
 				material.doubleSided = diagnosticDoubleSided ? true : sourceMaterial.DoubleSided;
@@ -285,6 +297,22 @@ namespace AssetExporter
 						{ "lightmapTexture", tinygltf::Value(sourceMaterial.LightmapTextureIndex) },
 						{ "lightmapTexCoord", tinygltf::Value(1) }
 					});
+				}
+				if (embedTextures && (sourceMaterial.Form[0] || sourceMaterial.Form[1]))
+				{
+					using V = tinygltf::Value;
+					V::Array layers;
+					for (int i = 0; i < 2; ++i)
+					{
+						int texture = i ? sourceMaterial.LayerTextureIndex : sourceMaterial.BaseColorTextureIndex;
+						if (texture < 0 && !sourceMaterial.Form[i]) continue;
+						layers.emplace_back(V::Object{
+							{ "texture", V(texture) }, { "texCoord", V(i) },
+							{ "form", V(sourceMaterial.Form[i]) }, { "operation", V(sourceMaterial.Operation[i]) }
+						});
+					}
+					if (!material.extras.IsObject()) material.extras = V(V::Object{});
+					material.extras.Get<V::Object>()["legacyUv"] = V(layers);
 				}
 				model.materials.push_back(std::move(material));
 			}
@@ -347,7 +375,7 @@ namespace AssetExporter
 		for (const LoadedMesh& sourceMesh : scene.Meshes)
 		{
 			tinygltf::Mesh mesh;
-			mesh.name = sourceMesh.Name;
+			mesh.name = GltfName(sourceMesh.Name);
 
 			for (const LoadedPrimitive& sourcePrimitive : sourceMesh.Primitives)
 			{
@@ -459,7 +487,7 @@ namespace AssetExporter
 				{
 					primitive.material = sourcePrimitive.MaterialIndex;
 					const int lightmap = scene.Materials[primitive.material].LightmapTextureIndex;
-					if (embedTextures && lightmap >= 0)
+					if (embedTextures && (lightmap >= 0 || scene.Materials[primitive.material].LayerTextureIndex >= 0))
 					{
 						const auto& uv = sourcePrimitive.TexCoords1;
 						if (uv.size() != sourcePrimitive.Positions.size() / 3 * 2)
@@ -478,7 +506,7 @@ namespace AssetExporter
 								static_cast<int>(uv.size() / 2), type, {}, {});
 						};
 						attribute("TEXCOORD_1", uv, TINYGLTF_TYPE_VEC2);
-						attribute("COLOR_0", LightmapColors(scene.Textures[lightmap], uv), TINYGLTF_TYPE_VEC3);
+						if (lightmap >= 0) attribute("COLOR_0", LightmapColors(scene.Textures[lightmap], uv), TINYGLTF_TYPE_VEC3);
 					}
 				}
 
@@ -573,7 +601,7 @@ namespace AssetExporter
 			const LoadedNode& sourceNode = scene.Nodes[static_cast<std::size_t>(nodeIndex)];
 
 			tinygltf::Node node;
-			node.name = sourceNode.Name;
+			node.name = GltfName(sourceNode.Name);
 
 			if (sourceNode.MeshIndex >= 0 && sourceNode.MeshIndex < static_cast<int>(model.meshes.size()))
 			{
@@ -626,7 +654,19 @@ namespace AssetExporter
 		}
 
 		tinygltf::Scene gltfScene;
-		gltfScene.name = scene.Name;
+		gltfScene.name = GltfName(scene.Name);
+		if (!scene.Lights.empty())
+		{
+			using V = tinygltf::Value;
+			V::Array lights;
+			for (const auto& l : scene.Lights)
+				lights.emplace_back(V::Object{
+					{ "flags", V(l.Flags) }, { "range", V(l.Range) },
+					{ "position", V(V::Array{ V(l.X), V(l.Y), V(l.Z) }) },
+					{ "rgb", V(V::Array{ V(l.R), V(l.G), V(l.B) }) }
+				});
+			gltfScene.extras = V(V::Object{ { "legacyLights", V(lights) } });
+		}
 		for (int nodeIndex = 0; nodeIndex < static_cast<int>(scene.Nodes.size()); ++nodeIndex)
 		{
 			if (scene.Nodes[static_cast<std::size_t>(nodeIndex)].ParentIndex < 0)
@@ -642,7 +682,7 @@ namespace AssetExporter
 		for (const LoadedAnimation& srcAnim : scene.Animations)
 		{
 			tinygltf::Animation anim;
-			anim.name = srcAnim.Name;
+			anim.name = GltfName(srcAnim.Name);
 			if (srcAnim.InxEntry >= 0)
 			{
 				// INX event ticks are offsets within the clip, not the merged SMB.

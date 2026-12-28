@@ -154,11 +154,16 @@ namespace AssetExporter
 			return false;
 		}
 
-		if (stage.LightCount > 0 && !reader.Skip(sizeof(LegacyLight3D) * static_cast<std::size_t>(stage.LightCount)))
+		std::vector<LegacyLight3D> lights;
+		if (stage.LightCount > 0 && !reader.ReadVector(lights, static_cast<std::size_t>(stage.LightCount)))
 		{
-			error = "Failed to skip legacy light array.";
+			error = "Failed to read legacy light array.";
 			return false;
 		}
+
+		for (const auto& l : lights)
+			scene.Lights.push_back({ l.Type, l.x / 256.f, l.y / 256.f, l.z / -256.f,
+				l.Range / 256.f, l.r, l.g, l.b });
 
 		scene.Name = modelPath.stem().string();
 
@@ -190,7 +195,7 @@ namespace AssetExporter
 			}
 
 			exportedMaterialIndex[materialIndex] = static_cast<int>(scene.Materials.size());
-			scene.Materials.push_back(LoadSurfaceMaterial(inputPath, parsedMaterials[materialIndex], materialIndex, scene, options));
+			scene.Materials.push_back(LoadSurfaceMaterial(inputPath, parsedMaterials[materialIndex], materialIndex, scene, options, true));
 		}
 
 		// Initialize the collision output scene when requested.
@@ -282,7 +287,8 @@ namespace AssetExporter
 				options.FlipWinding,
 				options.IgnoreTexLink);
 
-			if (materialIndex >= 0 && scene.Materials[materialIndex].LightmapTextureIndex >= 0)
+			if (materialIndex >= 0 && (scene.Materials[materialIndex].LightmapTextureIndex >= 0 ||
+				scene.Materials[materialIndex].LayerTextureIndex >= 0))
 			{
 				const auto* second = texLink ? ResolveTexLink(texLinks, stage.TexLink, texLink->NextTex) : nullptr;
 				for (std::size_t k = 0; k < 3; ++k)

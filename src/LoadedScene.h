@@ -24,6 +24,9 @@ namespace AssetExporter
 		std::string Name;
 		int BaseColorTextureIndex = -1;
 		int LightmapTextureIndex = -1;
+		int LayerTextureIndex = -1;
+		int Form[2] = {};
+		int Operation[2] = {};
 		bool DoubleSided = false;
 		bool AlphaMask = false;
 		bool AlphaBlend = false;
@@ -87,6 +90,8 @@ namespace AssetExporter
 	struct LoadedScene
 	{
 		std::string Name = "Scene";
+		struct Light { int Flags; float X, Y, Z, Range; int R, G, B; };
+		std::vector<Light> Lights;
 		std::vector<LoadedTexture> Textures;
 		std::vector<LoadedMaterial> Materials;
 		std::vector<LoadedMesh> Meshes;
