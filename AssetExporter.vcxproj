@@ -95,6 +95,7 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
+    <TinyGltfDir Condition="'$(TinyGltfDir)'==''">$(SolutionDir)dependencies\third_party\tinygltf</TinyGltfDir>
     <OutDir>$(SolutionDir)build\$(ProjectName)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)build\$(ProjectName)\$(Configuration)\obj\</IntDir>
     <TargetName>AssetExporter</TargetName>
@@ -104,7 +105,7 @@
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;WIN32;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(SolutionDir)dependencies\third_party\tinygltf;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(TinyGltfDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -122,7 +123,7 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(SolutionDir)dependencies\third_party\tinygltf;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(TinyGltfDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
@@ -160,8 +161,11 @@
     <ClCompile Include="src\legacy_loader\ModelLoader.cpp" />
     <ClCompile Include="src\legacy_loader\StageLoader.cpp" />
     <ClCompile Include="src\writer\TinyGltfWriter.cpp" />
-    <ClCompile Include="..\..\..\dependencies\third_party\tinygltf\tiny_gltf.cc" />
+    <ClCompile Include="$(TinyGltfDir)\tiny_gltf.cc" />
   </ItemGroup>
+  <Target Name="CheckTinyGltfDir" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(TinyGltfDir)\tiny_gltf.cc') Or !Exists('$(TinyGltfDir)\tiny_gltf.h')" Text="Set /p:TinyGltfDir to the tinygltf source directory (see README.md)." />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
 </Project>

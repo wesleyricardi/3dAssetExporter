@@ -20,7 +20,7 @@
     <ClCompile Include="src\writer\TinyGltfWriter.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\..\dependencies\third_party\tinygltf\tiny_gltf.cc">
+    <ClCompile Include="$(TinyGltfDir)\tiny_gltf.cc">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

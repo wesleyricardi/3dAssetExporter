@@ -14,7 +14,7 @@ Arquitetura inicial:
 3. `src/writer/`
    - writer `GLB|GLTF` baseado em `syoyo/tinygltf`
 4. `dependencies/third_party/tinygltf/`
-   - snapshot vendorizado da biblioteca e dependencias minimas
+   - diretório padrão para uma cópia local do tinygltf (dependência externa)
 
 Estado atual:
 - o projeto compila sem linkar `smLib3d`, Direct3D ou stubs da engine antiga
@@ -56,10 +56,24 @@ Convencao de nomes (para rastreabilidade):
 | `A..F`/`mA..` | classe (Mechanician, Fighter, Pikeman, etc.)  |
 | numero        | ID da armadura ou variante de cabelo          |
 
-Compilacao:
-```bat
-cmd /c scripts\vscode-msbuild.cmd Build DebugClient
+### Compilação
+
+No Developer PowerShell com MSVC v143, Windows SDK e MSBuild, execute a partir
+do clone. Aponte para o diretório do [tinygltf](https://github.com/syoyo/tinygltf)
+que contém `tiny_gltf.cc`, `tiny_gltf.h`, `json.hpp` e os dois headers de stb.
+
+```powershell
+$dep = (Resolve-Path ../source/dependencies/third_party/tinygltf).Path
+msbuild AssetExporter.vcxproj /m /p:Configuration=Release /p:Platform=Win32 "/p:TinyGltfDir=$dep"
+build/AssetExporter/Release/AssetExporter.exe --write-empty-scene build/test.glb
 ```
+
+Se a biblioteca estiver em `dependencies/third_party/tinygltf` na raiz da solução,
+omita o parâmetro `TinyGltfDir`. Substitua `Release` por `DebugClient` para depuração.
+
+Se o MSBuild procurar um diretório inexistente de targets do Visual C++, aponte
+`/p:VCTargetsPath` para o diretório instalado que contém `Microsoft.Cpp.Default.props`.
+Inclua a barra final, por exemplo `"/p:VCTargetsPath=$targets/"` para v170.
 
 ### Colisão de mapas
 
