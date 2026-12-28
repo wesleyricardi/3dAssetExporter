@@ -543,6 +543,17 @@ namespace
 		const std::filesystem::path inputDir  = inputPathValue;
 		const std::filesystem::path outputDir = outputPathValue;
 
+		if (hasOnlyBody && !std::filesystem::is_regular_file(inputDir / onlyBody))
+		{
+			std::cerr << "Body file not found: " << (inputDir / onlyBody).string() << "\n";
+			return 2;
+		}
+		if (hasOnlyHead && !std::filesystem::is_regular_file(inputDir / onlyHead))
+		{
+			std::cerr << "Head file not found: " << (inputDir / onlyHead).string() << "\n";
+			return 2;
+		}
+
 		std::cout << "Player export: class " << classNum << " (" << cls.Name << ")\n";
 		std::cout << "  Input:  " << inputDir.string()  << "\n";
 		std::cout << "  Output: " << outputDir.string() << "\n";
@@ -651,9 +662,7 @@ namespace
 		std::vector<std::filesystem::path> bodyFiles;
 		if (hasOnlyBody)
 		{
-			const std::filesystem::path specific = inputDir / onlyBody;
-			if (std::filesystem::exists(specific))
-				bodyFiles.push_back(specific);
+			bodyFiles.push_back(inputDir / onlyBody);
 		}
 		else
 		{
@@ -926,13 +935,7 @@ namespace
 			std::vector<std::filesystem::path> headFiles;
 			if (hasOnlyHead)
 			{
-				const std::filesystem::path specific = inputDir / onlyHead;
-				if (!std::filesystem::exists(specific))
-				{
-					std::cerr << "Head file not found: " << specific.string() << "\n";
-					return 2;
-				}
-				headFiles.push_back(specific);
+				headFiles.push_back(inputDir / onlyHead);
 			}
 			else
 			{

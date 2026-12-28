@@ -13,6 +13,11 @@ def fails(*args):
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
+    for option in ("--only-body", "--only-head"):
+        err = fails("--player", "--class", "7", "--input-path", folder,
+                    "--output-path", folder / "missing", option, "nonexistent.inx")
+        assert "file not found" in err and "nonexistent.inx" in err
+        assert not (folder / "missing").exists()
     src = folder / "Cme009.inx"
     flags = ["--input", src, "--output", folder / "out.glb"]
     src.write_bytes(bytes(128))
