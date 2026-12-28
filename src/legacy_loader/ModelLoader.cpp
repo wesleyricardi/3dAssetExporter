@@ -14,6 +14,47 @@ namespace AssetExporter
 {
 	namespace
 	{
+		// The legacy renderer alpha-tests TGA tools and armor while still writing
+		// depth. glTF BLEND can instead show the inside of a solid object. Only
+		// infer a cutout when intermediate alpha is confined to its feathered edge.
+		void ClassifyModelAlpha(LoadedMaterial& material, const LoadedScene& scene)
+		{
+			if (!material.AlphaBlend || material.Opacity != 1.0f || material.BaseColorTextureIndex < 0)
+				return;
+			const auto& image = scene.Textures[material.BaseColorTextureIndex];
+			if (image.Components != 4 || image.Width < 3 || image.Height < 3 ||
+				_stricmp(std::filesystem::path(image.SourcePath).extension().string().c_str(), ".tga") != 0)
+				return;
+
+			constexpr int cutoff = 60; // smRENDER3D::AlphaTestDepth
+			const auto alpha = [&](int x, int y) {
+				return image.Pixels[(static_cast<std::size_t>(y) * image.Width + x) * 4 + 3];
+			};
+			bool solid = false, cutout = false;
+			for (int y = 0; y < image.Height; ++y)
+			{
+				for (int x = 0; x < image.Width; ++x)
+				{
+					const int a = alpha(x, y);
+					if (a == 255) { solid = true; continue; }
+					if (a < cutoff) { cutout = true; continue; }
+					// Some exporter-generated TGAs have a one-pixel, nearly
+					// opaque border even on otherwise completely solid surfaces.
+					if (a >= 204 && (x == 0 || y == 0 || x == image.Width - 1 || y == image.Height - 1))
+						continue;
+					bool edge = false;
+					for (int v = std::max(0, y - 2); !edge && v <= std::min(y + 2, image.Height - 1); ++v)
+						for (int u = std::max(0, x - 2); u <= std::min(x + 2, image.Width - 1); ++u)
+							if (alpha(u, v) < cutoff) { edge = true; break; }
+					if (!edge) return; // A translucent region, not a cutout.
+				}
+			}
+			if (!solid) return;
+			material.AlphaBlend = false;
+			material.AlphaMask = cutout;
+			material.AlphaCutoff = cutoff / 255.0f;
+		}
+
 		// Decode a vertex position using Cramer's rule matrix.
 		// Vertex data layout: 24 bytes per vertex, first 12 bytes are int32 x,y,z.
 		std::array<float, 3> DecodeCramerVertex(
@@ -95,6 +136,7 @@ namespace AssetExporter
 
 			exportedMatIndex[mi] = static_cast<int>(scene.Materials.size());
 			scene.Materials.push_back(LoadSurfaceMaterial(inputPath, modelMats[mi], mi, scene, options));
+			ClassifyModelAlpha(scene.Materials.back(), scene);
 		}
 
 		// Object geometry. After reading all material blocks the stream is positioned

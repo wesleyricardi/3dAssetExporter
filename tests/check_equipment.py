@@ -46,6 +46,27 @@ with tempfile.TemporaryDirectory() as tmp:
     items = client / "image/Sinimage/Items/DropItem"
     hero = out / "hero.glb"
     args = ["--input", src / "B022.inx", "--output", hero]
+    run("--input", src / "E015.inx", "--head", "tfh-e01c.inx", "--weapon", "WD120",
+        "--offhand", "WD120", "--clips", "49,26,37,73,74", "--output", hero)
+    assassin, _ = read(hero)
+    assert len(assassin["animations"]) == 5
+    modes = []
+    for mesh in assassin["meshes"]:
+        for primitive in mesh["primitives"]:
+            mat = assassin["materials"][primitive["material"]]
+            mode = mat.get("alphaMode", "OPAQUE")
+            modes.append((mat["name"].lower(), mode))
+            if mode == "MASK":
+                assert abs(mat["alphaCutoff"] - 60/255) < 1e-6
+    assert sorted(modes) == sorted([
+        ("tbhe15", "MASK"), ("tahe15", "OPAQUE"), ("tlhe15", "OPAQUE"), ("tshe15", "OPAQUE"),
+        ("tfhe01c", "OPAQUE"), ("tfhe01", "MASK"), ("tfhe", "OPAQUE"),
+        ("itwd120_1", "OPAQUE"), ("itwd120_1", "OPAQUE"),
+    ])
+    run("--item", items / "itWD120.smd", "--output", out / "single.glb")
+    dagger, _ = read(out / "single.glb")
+    assert dagger["materials"][0].get("alphaMode", "OPAQUE") == "OPAQUE"
+
     run(*args, "--head", "Tmh-b04d.inx", "--weapon", "WA114", "--shield", "DS123",
         "--clips", "38,17,27,50,52")
     doc, binary = read(hero)

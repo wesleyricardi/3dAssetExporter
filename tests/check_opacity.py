@@ -3,6 +3,7 @@
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,16 @@ def check(exe, client, folder):
     fighter = export(exe, client / "char/tmABCD/tmbB20.smd", folder,
                      "--bones", client / "char/tmABCD/m1.smb")
     assert len(fighter) == 3
+    # Genuine gradual transparency in the interior must still blend, even
+    # alongside fully transparent pixels and an opaque area in the same TGA.
+    items = client / "image/Sinimage/Items/DropItem"
+    tool = folder / "itWD120.smd"
+    shutil.copyfile(items / tool.name, tool)
+    gradient = Image.new("RGBA", (32, 32))
+    gradient.putdata([(255, 128, 64, min(255, x*10)) for y in range(32) for x in range(32)])
+    gradient.save(folder / "itWD120_1.tga")
+    mode, png = export(exe, tool, folder)["itwd120_1.tga"]
+    assert mode == "BLEND" and png.getchannel("A").tobytes() == gradient.getchannel("A").tobytes()
     magician = client / "char/tmABCD/MmhD01A.smd"
     for flags, alpha in [((), 0.5), (("--force-opaque",), 1.0)]:
         export(exe, magician, folder, "--bones", client / "char/tmABCD/m3.smb", *flags)
@@ -64,4 +75,4 @@ def check(exe, client, folder):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))
-    print("OK: Barba, Fighter, SeaA")
+    print("OK: Barba, Fighter, gradient, Magician, SeaA")
