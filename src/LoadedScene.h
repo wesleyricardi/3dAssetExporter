@@ -9,6 +9,7 @@ namespace AssetExporter
 	{
 		std::string Name;
 		std::string SourcePath;
+		std::string OpacityPath;
 		std::string MimeType;
 		int Width = 0;
 		int Height = 0;

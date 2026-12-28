@@ -1,9 +1,7 @@
 #include "ModelLoader.h"
 
-#include "PathResolver.h"
 #include "TextureLoader.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -52,55 +50,18 @@ namespace AssetExporter
 	{
 		scene.Name = inputPath.stem().string();
 
-		// MatFilePoint points to the LegacyMaterialGroupHeader; skip it to reach the first material.
-		if (!reader.SeekAbsolute(static_cast<std::size_t>(fileHeader.MatFilePoint) + sizeof(LegacyMaterialGroupHeader)))
+		// Models and stages store the same material table, including Name/NameA pairs.
+		std::vector<ParsedMaterial> modelMats;
+		if (!reader.SeekAbsolute(static_cast<std::size_t>(fileHeader.MatFilePoint)))
 		{
 			error = "Failed to seek to model material data.";
 			return false;
 		}
-
-		// Each material entry: 320-byte LegacyMaterial + 4-byte extra size + extra bytes.
-		// The first null-terminated string in the extra block is the texture path.
-		struct ModelMaterialEntry
+		if (!LoadMaterialGroup(reader, fileHeader.MatCounter, modelMats, error))
 		{
-			LegacyMaterial Header = {};
-			std::string TexturePath;
-		};
-
-		std::vector<ModelMaterialEntry> modelMats(static_cast<std::size_t>(fileHeader.MatCounter));
-		for (int mi = 0; mi < fileHeader.MatCounter; ++mi)
-		{
-			ModelMaterialEntry& mm = modelMats[static_cast<std::size_t>(mi)];
-			if (!reader.Read(mm.Header))
-			{
-				error = "Failed to read model material header.";
-				return false;
-			}
-
-			std::int32_t extraSize = 0;
-			if (!reader.Read(extraSize) || extraSize < 0)
-			{
-				error = "Failed to read model material extra size.";
-				return false;
-			}
-
-			if (extraSize > 0)
-			{
-				std::vector<char> extraData(static_cast<std::size_t>(extraSize), '\0');
-				if (!reader.ReadBytes(extraData.data(), extraData.size()))
-				{
-					error = "Failed to read model material extra data.";
-					return false;
-				}
-				// First null-terminated string in the extra block is the relative texture path,
-				// e.g. "Image\sinImage\Items\DropItem\itWP126.tga".
-				mm.TexturePath.assign(extraData.data(), strnlen(extraData.data(), static_cast<std::size_t>(extraSize)));
-			}
+			return false;
 		}
 
-		// Build LoadedMaterial entries and load textures.
-		// After this loop the reader is positioned at the first geometry object
-		// (MatFilePoint + sum_of_material_sizes).
 		std::vector<int> exportedMatIndex(modelMats.size(), -1);
 		for (std::size_t mi = 0; mi < modelMats.size(); ++mi)
 		{
@@ -109,77 +70,8 @@ namespace AssetExporter
 				continue;
 			}
 
-			const ModelMaterialEntry& mm = modelMats[mi];
-
-			std::string baseExtension;
-			if (!mm.TexturePath.empty())
-			{
-				baseExtension = std::filesystem::path(mm.TexturePath).extension().string();
-				std::transform(baseExtension.begin(), baseExtension.end(), baseExtension.begin(),
-					[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			}
-
-			LoadedMaterial mat;
-			mat.Name = "material_" + std::to_string(mi);
-			if (!mm.TexturePath.empty())
-			{
-				mat.Name = std::filesystem::path(mm.TexturePath).stem().string();
-			}
-
-			// AlphaMask (GLTF MASK): only when the material's alpha-test flag is explicitly set.
-			// The alpha-test decision belongs to the per-material MapOpacity flag.
-			//
-			// AlphaBlend (GLTF BLEND): only for blend modes that drive blending via the texture alpha
-			// channel. Per D3D render states in smrend3d.cpp:
-			//   BLEND_ALPHA (1): SrcAlpha/InvSrcAlpha  -- standard alpha transparency; exact GLTF BLEND match.
-			//   BLEND_LAMP  (4): SrcAlpha/One  -- additive alpha glow. NOT BLEND: in D3D additive means
-			//     the pixel is painted ON TOP with strength=alpha (background shows THROUGH but NOT
-			//     because the surface is transparent -- it is always opaque). GLTF BLEND would make the
-			//     surface see-through (alpha=50 -> 80% transparent), which is visually wrong for armor
-			//     glow parts. Export as OPAQUE; the additive glow is lost but the mesh stays solid.
-			//   BLEND_COLOR (2): SrcColor/InvSrcColor  -- RGB modulation, not alpha-driven -> OPAQUE.
-			//   BLEND_SHADOW(3): Zero/SrcColor         -- darkens background by RGB -> OPAQUE.
-			//   BLEND_ADDCOLOR(5): SrcColor/One        -- additive RGB -> OPAQUE.
-			//   BLEND_INVSHADOW(6): Zero/InvSrcColor   -- brightens by RGB inverse -> OPAQUE.
-			// Only BLEND_ALPHA (1) maps cleanly to GLTF BLEND: both use SrcAlpha/InvSrcAlpha.
-			mat.AlphaMask = mm.Header.MapOpacity != 0;
-			const bool modelTextureCanHaveAlpha = (baseExtension == ".tga");
-			mat.AlphaBlend = !mat.AlphaMask && (mm.Header.BlendType == 1 /* BLEND_ALPHA */) && modelTextureCanHaveAlpha;
-			mat.AlphaCutoff = 60.0f / 255.0f;
-			mat.DoubleSided = mm.Header.TwoSide != 0;
-
-			if (!mm.TexturePath.empty())
-			{
-				ParsedMaterial pm;
-				pm.Header = mm.Header;
-				pm.TextureNames.push_back(mm.TexturePath);
-				pm.TextureAlphaNames.push_back("");
-
-				const std::filesystem::path resolved = ResolveLegacyPath(inputPath, mm.TexturePath);
-				if (!resolved.empty())
-				{
-					LoadTexture(inputPath, pm, scene);
-					mat.BaseColorTextureIndex = FindTextureIndex(scene, resolved);
-				}
-			}
-
-			if (options.UseDiagnosticSolidTexture)
-			{
-				mat.BaseColorTextureIndex = EnsureDiagnosticSolidTexture(scene);
-				mat.AlphaMask = false;
-				mat.AlphaBlend = false;
-				mat.AlphaCutoff = 0.5f;
-			}
-			else if (options.UseDiagnosticCheckerTexture)
-			{
-				mat.BaseColorTextureIndex = EnsureDiagnosticCheckerTexture(scene);
-				mat.AlphaMask = false;
-				mat.AlphaBlend = false;
-				mat.AlphaCutoff = 0.5f;
-			}
-
 			exportedMatIndex[mi] = static_cast<int>(scene.Materials.size());
-			scene.Materials.push_back(std::move(mat));
+			scene.Materials.push_back(LoadSurfaceMaterial(inputPath, modelMats[mi], mi, scene, options));
 		}
 
 		// Object geometry. After reading all material blocks the stream is positioned
@@ -215,7 +107,13 @@ namespace AssetExporter
 			// Geometry counts from the object header (offsets confirmed against smdreader.cpp).
 			const std::int32_t numVertex  = readI32(84);
 			const std::int32_t numFaces   = readI32(80);
-			const std::int32_t numTvFaces = readI32(92);
+			const std::int32_t numTexLinks = readI32(92);
+			const std::uint32_t texLinkBase = static_cast<std::uint32_t>(readI32(12));
+			if (numTexLinks < 0)
+			{
+				error = "Invalid model texlink count.";
+				return false;
+			}
 			const std::int32_t numRot     = readI32(684);
 			const std::int32_t numPos     = readI32(688);
 			const std::int32_t numScl     = readI32(692);
@@ -235,7 +133,7 @@ namespace AssetExporter
 				const std::size_t skipSize =
 					static_cast<std::size_t>(numVertex) * 24 +
 					static_cast<std::size_t>(numFaces) * 36 +
-					static_cast<std::size_t>(numTvFaces) * 32 +
+					static_cast<std::size_t>(numTexLinks) * sizeof(LegacyTexLink) +
 					animTailBytes +
 					(hasPhysique ? static_cast<std::size_t>(numVertex) * 32 : 0);
 				if (skipSize > 0)
@@ -280,9 +178,10 @@ namespace AssetExporter
 				return false;
 			}
 
-			// Read texlink data (32 bytes each, one per face).
-			std::vector<unsigned char> tvData(static_cast<std::size_t>(numTvFaces) * 32);
-			if (numTvFaces > 0 && !reader.ReadBytes(tvData.data(), tvData.size()))
+			// Faces can have zero or multiple texture layers. Their saved pointers
+			// reference the object's texlink table, not the face ordinal.
+			std::vector<LegacyTexLink> texLinks;
+			if (!reader.ReadVector(texLinks, static_cast<std::size_t>(numTexLinks)))
 			{
 				error = "Failed to read model texlink data.";
 				return false;
@@ -429,6 +328,19 @@ namespace AssetExporter
 				LoadedPrimitive& prim = mesh.Primitives[primIdx];
 				const unsigned int baseIdx = static_cast<unsigned int>(prim.Positions.size() / 3);
 
+				// Only the first layer supplies TEXCOORD_0. Never dereference a
+				// serialized address or let a missing link shift subsequent faces.
+				std::uint32_t texLinkAddress = 0;
+				std::memcpy(&texLinkAddress, faceData.data() + faceOff + 32, sizeof(texLinkAddress));
+				const LegacyTexLink* texLink = nullptr;
+				if (!options.IgnoreTexLink && texLinkAddress != 0 && texLinkAddress >= texLinkBase)
+				{
+					const auto offset = texLinkAddress - texLinkBase;
+					const auto index = offset / sizeof(LegacyTexLink);
+					if (offset % sizeof(LegacyTexLink) == 0 && index < texLinks.size())
+						texLink = &texLinks[index];
+				}
+
 				for (std::size_t k = 0; k < 3; ++k)
 				{
 					// Convert from game Z-up to glTF Y-up: (x, y, z) → (x, z, -y)
@@ -440,13 +352,10 @@ namespace AssetExporter
 					prim.Normals.push_back(nz);
 					prim.Normals.push_back(-ny);
 
-					if (fi < numTvFaces && !options.IgnoreTexLink)
+					if (texLink)
 					{
-						float u, v;
-						std::memcpy(&u, tvData.data() + static_cast<std::size_t>(fi) * 32 + k * 4,       4);
-						std::memcpy(&v, tvData.data() + static_cast<std::size_t>(fi) * 32 + 12 + k * 4, 4);
-						prim.TexCoords0.push_back(u);
-						prim.TexCoords0.push_back(v);
+						prim.TexCoords0.push_back(texLink->u[k]);
+						prim.TexCoords0.push_back(texLink->v[k]);
 					}
 					else
 					{

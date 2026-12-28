@@ -1,10 +1,8 @@
 #include "StageLoader.h"
 
 #include "MaterialLoader.h"
-#include "PathResolver.h"
 #include "TextureLoader.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <map>
@@ -189,71 +187,8 @@ namespace AssetExporter
 				continue;
 			}
 
-			const ParsedMaterial& legacyMaterial = parsedMaterials[materialIndex];
-			std::string baseExtension;
-			if (!legacyMaterial.TextureNames.empty())
-			{
-				baseExtension = std::filesystem::path(legacyMaterial.TextureNames.front()).extension().string();
-				std::transform(baseExtension.begin(), baseExtension.end(), baseExtension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			}
-
-			LoadedMaterial material;
-			// AlphaMask (GLTF MASK): set when MapOpacity flag is explicitly set OR when a separate
-			// alpha texture file exists (design-time signal that the artist provided a cutout mask).
-			//
-			// AlphaBlend (GLTF BLEND): only for blend modes that drive blending via the texture alpha
-			// channel. Per D3D render states in smrend3d.cpp:
-			//   BLEND_ALPHA (1): SrcAlpha/InvSrcAlpha  -- standard alpha transparency; exact GLTF BLEND match.
-			//   BLEND_LAMP  (4): SrcAlpha/One  -- additive (glow on top, not see-through). GLTF BLEND
-			//     would make lamp geometry transparent instead of glowing. Export OPAQUE; glow lost but
-			//     geometry stays solid. Stage lamps/particles that need additive would require a
-			//     GLTF extension (KHR_materials_transmission or custom); not supported here.
-			//   BLEND_COLOR (2): SrcColor/InvSrcColor  -- RGB modulation, not alpha-driven -> OPAQUE.
-			//   BLEND_SHADOW(3): Zero/SrcColor         -- darkens background by RGB -> OPAQUE.
-			//   BLEND_ADDCOLOR(5): SrcColor/One        -- additive RGB -> OPAQUE.
-			//   BLEND_INVSHADOW(6): Zero/InvSrcColor   -- brightens by RGB inverse -> OPAQUE.
-			// Only BLEND_ALPHA (1) maps cleanly to GLTF BLEND: both use SrcAlpha/InvSrcAlpha.
-			const bool hasAlphaTexture =
-				!legacyMaterial.TextureAlphaNames.empty() &&
-				!legacyMaterial.TextureAlphaNames.front().empty();
-			const bool stageTextureCanHaveAlpha = (baseExtension == ".tga") || hasAlphaTexture;
-			material.AlphaMask = legacyMaterial.Header.MapOpacity != 0 || hasAlphaTexture;
-			material.AlphaBlend = !material.AlphaMask && (legacyMaterial.Header.BlendType == 1 /* BLEND_ALPHA */) && stageTextureCanHaveAlpha;
-			material.AlphaCutoff = 60.0f / 255.0f;
-			material.DoubleSided = legacyMaterial.Header.TwoSide != 0;
-			material.Name = "material_" + std::to_string(materialIndex);
-
-			if (!legacyMaterial.TextureNames.empty())
-			{
-				const std::filesystem::path resolved = ResolveLegacyPath(inputPath, legacyMaterial.TextureNames.front());
-				if (!legacyMaterial.TextureNames.front().empty())
-				{
-					material.Name = std::filesystem::path(legacyMaterial.TextureNames.front()).stem().string();
-				}
-				if (!resolved.empty())
-				{
-					LoadTexture(inputPath, legacyMaterial, scene);
-					material.BaseColorTextureIndex = FindTextureIndex(scene, resolved);
-				}
-			}
-
-			if (options.UseDiagnosticSolidTexture)
-			{
-				material.BaseColorTextureIndex = EnsureDiagnosticSolidTexture(scene);
-				material.AlphaMask = false;
-				material.AlphaBlend = false;
-				material.AlphaCutoff = 0.5f;
-			}
-			else if (options.UseDiagnosticCheckerTexture)
-			{
-				material.BaseColorTextureIndex = EnsureDiagnosticCheckerTexture(scene);
-				material.AlphaMask = false;
-				material.AlphaBlend = false;
-				material.AlphaCutoff = 0.5f;
-			}
-
 			exportedMaterialIndex[materialIndex] = static_cast<int>(scene.Materials.size());
-			scene.Materials.push_back(std::move(material));
+			scene.Materials.push_back(LoadSurfaceMaterial(inputPath, parsedMaterials[materialIndex], materialIndex, scene, options));
 		}
 
 		// Initialize the collision output scene when requested.

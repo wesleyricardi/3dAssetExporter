@@ -8,95 +8,140 @@
 
 namespace AssetExporter
 {
-	bool LoadTexture(const std::filesystem::path& inputPath, const ParsedMaterial& material, LoadedScene& scene)
+	namespace
 	{
-		if (material.TextureNames.empty() || material.TextureNames.front().empty())
+		bool HasTransparency(const std::vector<unsigned char>& rgba)
 		{
-			return false;
-		}
-
-		const std::filesystem::path texturePath = ResolveLegacyPath(inputPath, material.TextureNames.front());
-		if (texturePath.empty())
-		{
-			return false;
-		}
-
-		for (std::size_t index = 0; index < scene.Textures.size(); ++index)
-		{
-			if (_stricmp(scene.Textures[index].SourcePath.c_str(), texturePath.string().c_str()) == 0)
+			for (std::size_t i = 3; i < rgba.size(); i += 4)
 			{
-				return true;
+				if (rgba[i] != 255)
+					return true;
 			}
-		}
-
-		std::vector<unsigned char> basePixels;
-		int width = 0;
-		int height = 0;
-		int components = 0;
-		if (!DecodeLegacyImage(texturePath, basePixels, width, height, components))
-		{
 			return false;
 		}
 
-		std::filesystem::path alphaPath;
-		if (!material.TextureAlphaNames.empty() && !material.TextureAlphaNames.front().empty())
+		void ApplyOpacityMap(LoadedTexture& texture, const std::filesystem::path& path)
 		{
-			alphaPath = ResolveLegacyPath(inputPath, material.TextureAlphaNames.front());
-		}
+			std::vector<unsigned char> mask;
+			int width = 0, height = 0, components = 0;
+			if (!DecodeLegacyImage(path, mask, width, height, components))
+				return;
 
-		std::string baseExtension = texturePath.extension().string();
-		std::transform(baseExtension.begin(), baseExtension.end(), baseExtension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		const bool baseTextureHasOpacity = baseExtension == ".tga";
-
-		if (!alphaPath.empty())
-		{
-			std::vector<unsigned char> alphaPixels;
-			int alphaWidth = 0;
-			int alphaHeight = 0;
-			int alphaComponents = 0;
-			if (DecodeLegacyImage(alphaPath, alphaPixels, alphaWidth, alphaHeight, alphaComponents) &&
-				alphaWidth == width &&
-				alphaHeight == height)
+			// Both maps share UVs. Sample the mask at each base texel's center.
+			for (int y = 0; y < texture.Height; ++y)
 			{
-				for (int pixelIndex = 0; pixelIndex < width * height; ++pixelIndex)
+				const int my = static_cast<int>((y + 0.5) * height / texture.Height);
+				for (int x = 0; x < texture.Width; ++x)
 				{
-					basePixels[static_cast<std::size_t>(pixelIndex) * 4 + 3] =
-						alphaPixels[static_cast<std::size_t>(pixelIndex) * 4 + 0];
+					const int mx = static_cast<int>((x + 0.5) * width / texture.Width);
+					const auto* rgb = &mask[(static_cast<std::size_t>(my) * width + mx) * 4];
+					texture.Pixels[(static_cast<std::size_t>(y) * texture.Width + x) * 4 + 3] =
+						static_cast<unsigned char>((2126 * rgb[0] + 7152 * rgb[1] + 722 * rgb[2] + 5000) / 10000);
 				}
 			}
 		}
-		else if (!baseTextureHasOpacity)
+
+		int LoadTexture(const std::filesystem::path& basePath, const std::filesystem::path& maskPath, LoadedScene& scene)
 		{
-			for (int pixelIndex = 0; pixelIndex < width * height; ++pixelIndex)
+			const std::string base = basePath.string();
+			const std::string mask = maskPath.string();
+			for (std::size_t i = 0; i < scene.Textures.size(); ++i)
 			{
-				basePixels[static_cast<std::size_t>(pixelIndex) * 4 + 3] = 255;
+				const auto& previous = scene.Textures[i];
+				if (_stricmp(previous.SourcePath.c_str(), base.c_str()) == 0 &&
+					_stricmp(previous.OpacityPath.c_str(), mask.c_str()) == 0)
+					return static_cast<int>(i);
 			}
+
+			LoadedTexture texture;
+			texture.SourcePath = base;
+			texture.OpacityPath = mask;
+			texture.MimeType = "image/png";
+			texture.Name = basePath.filename().string();
+			// External .gltf images must also be unique for different masks on the same base.
+			const auto nameTaken = [&](const LoadedTexture& other) {
+				return _stricmp(other.Name.c_str(), texture.Name.c_str()) == 0;
+			};
+			for (int suffix = 2; std::any_of(scene.Textures.begin(), scene.Textures.end(), nameTaken); ++suffix)
+				texture.Name = basePath.filename().string() + "_" + std::to_string(suffix);
+
+			auto& pixels = texture.Pixels;
+			if (!DecodeLegacyImage(basePath, pixels, texture.Width, texture.Height, texture.Components))
+				return -1;
+
+			// Legacy 32-bit BMPs can contain arbitrary padding in the fourth byte.
+			// Only a separately supplied opacity map can give these BMPs alpha.
+			if (_stricmp(basePath.extension().string().c_str(), ".bmp") == 0)
+			{
+				for (std::size_t i = 3; i < pixels.size(); i += 4)
+					pixels[i] = 255;
+			}
+			if (!maskPath.empty())
+				ApplyOpacityMap(texture, maskPath);
+
+			// Keep 24-bit BMP/TGA opaque even in importers that infer blending from RGBA.
+			if (!HasTransparency(pixels))
+			{
+				std::size_t dst = 0;
+				for (std::size_t src = 0; src < pixels.size(); src += 4)
+				{
+					pixels[dst++] = pixels[src];
+					pixels[dst++] = pixels[src + 1];
+					pixels[dst++] = pixels[src + 2];
+				}
+				pixels.resize(dst);
+				texture.Components = 3;
+			}
+
+			scene.Textures.push_back(std::move(texture));
+			return static_cast<int>(scene.Textures.size() - 1);
 		}
-
-		LoadedTexture texture;
-		texture.Name = texturePath.filename().string();
-		texture.SourcePath = texturePath.string();
-		texture.MimeType = "image/png";
-		texture.Width = width;
-		texture.Height = height;
-		texture.Components = 4;
-		texture.Pixels = std::move(basePixels);
-
-		scene.Textures.push_back(std::move(texture));
-		return true;
 	}
 
-	int FindTextureIndex(const LoadedScene& scene, const std::filesystem::path& resolvedPath)
+	LoadedMaterial LoadSurfaceMaterial(
+		const std::filesystem::path& inputPath, const ParsedMaterial& source,
+		std::size_t index, LoadedScene& scene, const LegacyAssetLoadOptions& options)
 	{
-		for (std::size_t index = 0; index < scene.Textures.size(); ++index)
-		{
-			if (_stricmp(scene.Textures[index].SourcePath.c_str(), resolvedPath.string().c_str()) == 0)
-			{
-				return static_cast<int>(index);
-			}
-		}
+		LoadedMaterial material;
+		material.Name = "material_" + std::to_string(index);
+		material.DoubleSided = source.Header.TwoSide != 0;
+		const bool hasBase = !source.TextureNames.empty() && !source.TextureNames.front().empty();
+		if (hasBase)
+			material.Name = std::filesystem::path(source.TextureNames.front()).stem().string();
 
-		return -1;
+		if (options.UseDiagnosticSolidTexture || options.UseDiagnosticCheckerTexture)
+		{
+			material.BaseColorTextureIndex = options.UseDiagnosticSolidTexture
+				? EnsureDiagnosticSolidTexture(scene) : EnsureDiagnosticCheckerTexture(scene);
+			return material;
+		}
+		if (!hasBase)
+			return material;
+
+		const auto base = ResolveLegacyPath(inputPath, source.TextureNames.front());
+		if (base.empty())
+			return material;
+
+		std::filesystem::path mask;
+		if (!source.TextureAlphaNames.empty() && !source.TextureAlphaNames.front().empty())
+			mask = ResolveLegacyPath(inputPath, source.TextureAlphaNames.front());
+
+		// A repeated path means use the original alpha, never the image's red channel.
+		const bool explicitMask = source.Header.MapOpacity != 0 || !mask.empty();
+		if (!mask.empty() && _wcsicmp(base.lexically_normal().c_str(), mask.lexically_normal().c_str()) == 0)
+			mask.clear();
+
+		const int textureIndex = LoadTexture(base, mask, scene);
+		material.BaseColorTextureIndex = textureIndex;
+		if (textureIndex >= 0 && scene.Textures[textureIndex].Components == 4)
+		{
+			material.AlphaMask = explicitMask;
+			material.AlphaCutoff = 60.0f / 255.0f;
+			// BLEND_ALPHA is the legacy default even on solid surfaces. Additive
+			// and color-based blend modes have no direct glTF equivalent.
+			material.AlphaBlend = !explicitMask && source.Header.BlendType == 1;
+		}
+		return material;
 	}
 
 	int EnsureDiagnosticCheckerTexture(LoadedScene& scene)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace AssetExporter
 {
@@ -36,6 +37,10 @@ namespace AssetExporter
 
 		materials.clear();
 		materials.resize(static_cast<std::size_t>(materialCount));
+		const auto pathLess = [](const std::string& a, const std::string& b) {
+			return _stricmp(a.c_str(), b.c_str()) < 0;
+		};
+		std::set<std::string, decltype(pathLess)> maskedTextures(pathLess);
 
 		for (int materialIndex = 0; materialIndex < materialCount; ++materialIndex)
 		{
@@ -49,6 +54,11 @@ namespace AssetExporter
 			if (!parsed.Header.InUse)
 			{
 				continue;
+			}
+			if (parsed.Header.TextureCounter > 8 || parsed.Header.AnimTexCounter > 32)
+			{
+				error = "Invalid texture count in legacy material.";
+				return false;
 			}
 
 			int stringBytes = 0;
@@ -65,24 +75,39 @@ namespace AssetExporter
 				return false;
 			}
 
+			if (nameBytes.empty())
+			{
+				continue;
+			}
 			const char* cursor = nameBytes.data();
 			const char* end = cursor + nameBytes.size();
 
 			for (std::uint32_t textureIndex = 0; textureIndex < parsed.Header.TextureCounter; ++textureIndex)
 			{
 				parsed.TextureNames.push_back(ReadCString(cursor, end));
-				parsed.TextureAlphaNames.push_back(ReadCString(cursor, end));
+				std::string opacity = ReadCString(cursor, end);
+				// 0x01 marks embedded alpha. The remaining bytes can be a stale path.
+				if (!opacity.empty() && opacity.front() == '\x01')
+				{
+					opacity.clear();
+				}
+				parsed.TextureAlphaNames.push_back(std::move(opacity));
 			}
 
-			// The legacy save format appends animated texture names after the
-			// base texture names. We do not export them yet, but we must still
-			// consume them to keep the binary stream aligned with the vertex
-			// block that follows the material group.
-			for (std::uint32_t textureIndex = 0; textureIndex < parsed.Header.AnimTexCounter; ++textureIndex)
+			// Animated names, if present, are already inside the consumed string block.
+			if (parsed.Header.MapOpacity && !parsed.TextureNames.empty())
 			{
-				(void)ReadCString(cursor, end);
-				(void)ReadCString(cursor, end);
+				maskedTextures.insert(parsed.TextureNames.front());
 			}
+		}
+
+		// NameA belongs to a shared texture handle. If a material in this group
+		// explicitly owns the mask, don't inherit it on the other users.
+		for (auto& parsed : materials)
+		{
+			if (!parsed.Header.MapOpacity && !parsed.TextureNames.empty() &&
+				maskedTextures.count(parsed.TextureNames.front()))
+				parsed.TextureAlphaNames.front().clear();
 		}
 
 		return true;
