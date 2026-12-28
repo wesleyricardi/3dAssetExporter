@@ -121,6 +121,11 @@ namespace AssetExporter
 			const std::int32_t numScl     = readI32(692);
 			const std::int32_t numUnk     = numRot; // numunk == numrot per smdreader.cpp
 			const bool hasPhysique        = readI32(0x10) != 0;
+			if (options.ItemLocalSpace && hasPhysique)
+			{
+				error = "Expected a rigid item, found a skinned mesh: " + inputPath.string();
+				return false;
+			}
 
 			// Tail data sizes following the geometry blocks (excluding physique, handled separately).
 			const std::size_t animTailBytes =
@@ -273,6 +278,16 @@ namespace AssetExporter
 				for (int k = 0; k < 3; ++k)
 				{
 					const std::uint16_t vi = verts[k];
+					// smPAT3D::SetFrame copies the parent's world matrix for a linked
+					// tool. Applying the object's inverse bind here would shift the grip.
+					if (options.ItemLocalSpace)
+					{
+						std::int32_t xyz[3];
+						std::memcpy(xyz, vertData.data() + static_cast<std::size_t>(vi) * 24, sizeof(xyz));
+						for (int c = 0; c < 3; ++c)
+							pts[k][c] = xyz[c] * kLegacyFixedPointScale;
+						continue;
+					}
 					bool decodedWithBone = false;
 
 					if (hasPhysique && hasBones && !physiqueNames.empty())

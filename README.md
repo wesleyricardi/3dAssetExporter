@@ -56,6 +56,57 @@ Convencao de nomes (para rastreabilidade):
 | `A..F`/`mA..` | classe (Mechanician, Fighter, Pikeman, etc.)  |
 | numero        | ID da armadura ou variante de cabelo          |
 
+### Testar um personagem equipado
+
+Execute no PowerShell a partir da pasta que contém `client` e `AssetExporter`.
+Este exemplo cria um Fighter com armadura, cabeça, machado e escudo.
+
+```powershell
+$exe = ".\AssetExporter\build\AssetExporter\Release\AssetExporter.exe"
+$items = "client\image\Sinimage\Items\DropItem"
+& $exe --input client\char\tmABCD\B022.inx --head Tmh-b04d.inx --weapon WA114 --shield DS123 --clips 38,17,27,50,52 --output Fighter.glb
+```
+
+O GLB contém um esqueleto compartilhado por corpo e cabeça. Cada item é um
+nó rígido filho de uma articulação. Para trocar o item na engine, substitua
+esse nó pelo GLB avulso com transformação local identidade. Preserve o pivô
+e a escala na importação. O formato segue `smCHAR::SetTool`,
+`smPAT3D::LinkParentObject` e `smPAT3D::SetFrame` do cliente.
+
+| Opção | Referência ou articulação padrão |
+|---|---|
+| `--head` | INX, INF ou SMD. Nome simples é relativo à pasta do corpo |
+| `--weapon` | `Bip weapon01` |
+| `--shield` | `Bip01 L Forearm` |
+| `--offhand` | Substitui o escudo. Usa `Bip01 L Hand`, `Bip weapon05` para WD ou o antebraço para DS |
+| `--weapon WV101 --offhand WV101` | Par de modelos itWV101 e LitWV101 nos antebraços |
+| `--weapon-bone`, `--offhand-bone` | Sobrescrevem a articulação de cada lado |
+
+Use o identificador do modelo em DropItem, como `WA114`, o nome `itWA114.smd`
+ou o caminho do SMD. Para outra pasta, informe `--item-dir`. A montagem
+aceita combinações livres para testes e não verifica as restrições de classe
+ou de uso com duas mãos. O item fica preso ao mesmo osso durante todo o clipe.
+Trocas para as costas, efeitos e regras de combate ficam a cargo da engine.
+
+`--clips` recebe índices de `extras.inxEntry` separados por vírgulas na ordem
+de reprodução desejada. Em M1, o exemplo seleciona postura, caminhada,
+corrida e dois ataques. Os índices variam conforme o INX. Omita a opção
+para incluir todos ou use `--no-animation` para manter só a pose inicial.
+O modo `--player` continua gerando peças e animações separadas.
+
+### Itens avulsos e em lote
+
+```powershell
+& $exe --item WA114 --item-dir $items --output machado.glb
+& $exe --items --input-path $items --output-path machados --prefix itWA
+& $exe --items --input-path $items --output-path itens
+```
+
+O lote grava um GLB por SMD com o mesmo nome-base. A geometria usa as
+coordenadas locais de encaixe do objeto. O filtro por prefixo ignora
+maiúsculas e minúsculas. Se um item falhar, o lote continua e devolve
+código diferente de zero ao final.
+
 ### Compilação
 
 No Developer PowerShell com MSVC v143, Windows SDK e MSBuild, execute a partir

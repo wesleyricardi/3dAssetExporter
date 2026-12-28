@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -967,6 +968,89 @@ namespace
 		return failed > 0 ? 3 : 0;
 	}
 
+	// sinGetItemInfo resolves the DropItem identifier, not the inventory icon.
+	std::filesystem::path FindItem(const std::filesystem::path& directory, const std::string& value, bool left = false)
+	{
+		std::filesystem::path path(value);
+		if (path.has_parent_path()) return path;
+		if (path.has_extension() && std::filesystem::is_regular_file(path)) return path;
+		if (!path.has_extension())
+		{
+			const auto code = StrToLower(value);
+			if (code.rfind("it", 0) != 0 && code.rfind("lit", 0) != 0)
+				path = (left && code.rfind("wv", 0) == 0 ? "Lit" : "it") + value;
+			path.replace_extension(".smd");
+		}
+		return directory / path;
+	}
+
+	int RunItemExport(int argc, char** argv)
+	{
+		std::string source, destination, prefix;
+		if (!ReadArgument(argc, argv, "--input-path", source) || !std::filesystem::is_directory(source) ||
+			!ReadArgument(argc, argv, "--output-path", destination) || destination.empty() ||
+			(HasFlag(argc, argv, "--prefix") && !ReadArgument(argc, argv, "--prefix", prefix)))
+		{
+			std::cerr << "Use --items --input-path <DropItem> --output-path <folder> [--prefix itWA]\n";
+			return 1;
+		}
+		prefix = StrToLower(prefix);
+		std::vector<std::filesystem::path> files;
+		for (const auto& entry : std::filesystem::directory_iterator(source))
+			if (entry.is_regular_file() && StrToLower(entry.path().extension().string()) == ".smd" &&
+				StrToLower(entry.path().stem().string()).rfind(prefix, 0) == 0)
+				files.push_back(entry.path());
+		if (files.empty())
+		{
+			std::cerr << "No matching SMD items in " << source << "\n";
+			return 2;
+		}
+		std::sort(files.begin(), files.end());
+		std::filesystem::create_directories(destination);
+		AssetExporter::LegacyAssetLoadOptions options;
+		options.ItemLocalSpace = true;
+		options.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
+		options.FlipWinding = HasFlag(argc, argv, "--flip-winding");
+		int failed = 0;
+		for (const auto& path : files)
+		{
+			auto output = std::filesystem::path(destination) / path.filename();
+			output.replace_extension(".glb");
+			std::string error;
+			if (!ExportAssetToGlb(path, output, error, options))
+			{
+				std::cerr << "[item] FAILED " << path.filename().string() << ": " << error << "\n";
+				++failed;
+			}
+		}
+		std::cout << "Items: " << files.size() - failed << " exported, " << failed << " failed.\n";
+		return failed ? 3 : 0;
+	}
+
+	// Preserve request order so viewers that play the first clip start with the chosen pose.
+	bool SelectClips(AssetExporter::LoadedScene& scene, const std::string& list)
+	{
+		std::vector<AssetExporter::LoadedAnimation> selected;
+		std::set<int> seen;
+		const char* cursor = list.data();
+		const char* end = cursor + list.size();
+		for (;;)
+		{
+			int index = -1;
+			const auto parsed = std::from_chars(cursor, end, index);
+			if (parsed.ec != std::errc{} || index < 0 || !seen.insert(index).second) return false;
+			auto clip = std::find_if(scene.Animations.begin(), scene.Animations.end(),
+				[&](const auto& animation) { return animation.InxEntry == index; });
+			if (clip == scene.Animations.end()) return false;
+			selected.push_back(std::move(*clip));
+			if (parsed.ptr == end) break;
+			if (*parsed.ptr != ',') return false;
+			cursor = parsed.ptr + 1;
+		}
+		scene.Animations = std::move(selected);
+		return true;
+	}
+
 	void PrintUsage()
 	{
 		std::cout << "AssetExporter offline\n\n";
@@ -981,6 +1065,12 @@ namespace
 		std::cout << "          --no-textures --no-animation --no-skin --diagnostic-checker-texture\n";
 		std::cout << "          --diagnostic-solid-texture --diagnostic-double-sided\n";
 		std::cout << "          --only-material-index <n> --motion-ini <model.inx>\n\n";
+		std::cout << "Items and equipped character (single GLB):\n";
+		std::cout << "  AssetExporter --items --input-path <DropItem> --output-path <dir> [--prefix itWA]\n";
+		std::cout << "  AssetExporter --item <item.smd> --output <item.glb>\n";
+		std::cout << "  AssetExporter --input <body.inx> --head <head.inx> --weapon WA114 --shield DS101 --output <hero.glb>\n";
+		std::cout << "  [--item-dir <DropItem>] [--offhand <id|file.smd> instead of --shield]\n";
+		std::cout << "  [--weapon-bone <joint>] [--offhand-bone <joint>] [--clips 38,17,27,50,52]\n\n";
 		std::cout << "Player batch export (modular character pipeline):\n";
 		std::cout << "  AssetExporter --player --input-path <char\\tmABCD> --class <1-11> --output-path <outdir>\n";
 		std::cout << "  [optional]  --only-body <file.inx>    export only this armor (skips heads)\n";
@@ -1021,6 +1111,37 @@ int main(int argc, char** argv)
 			return 1;
 		}
 
+		const bool item = HasFlag(argc, argv, "--item");
+		const bool batch = HasFlag(argc, argv, "--items");
+		const bool player = HasFlag(argc, argv, "--player");
+		const bool weapon = HasFlag(argc, argv, "--weapon");
+		const bool shield = HasFlag(argc, argv, "--shield");
+		const bool offhand = HasFlag(argc, argv, "--offhand");
+		const bool equipped = weapon || shield || offhand || HasFlag(argc, argv, "--head");
+		const bool clips = HasFlag(argc, argv, "--clips");
+		for (const char* flag : { "--item", "--weapon", "--shield", "--head", "--offhand",
+			"--weapon-bone", "--offhand-bone", "--item-dir", "--clips" })
+		{
+			std::string value;
+			if (HasFlag(argc, argv, flag) && (!ReadArgument(argc, argv, flag, value) ||
+				value.empty() || value.rfind("--", 0) == 0))
+			{
+				std::cerr << "Missing value for " << flag << "\n";
+				return 1;
+			}
+		}
+		if ((item + batch + player + HasFlag(argc, argv, "--input") > 1) ||
+			((equipped || clips) && (item || batch || player)) ||
+			(shield && offhand) || (equipped && HasFlag(argc, argv, "--no-skin")) ||
+			(clips && HasFlag(argc, argv, "--no-animation")) ||
+			(HasFlag(argc, argv, "--head") && HasFlag(argc, argv, "--sub-model")) ||
+			(HasFlag(argc, argv, "--weapon-bone") && !weapon) ||
+			(HasFlag(argc, argv, "--offhand-bone") && !shield && !offhand))
+		{
+			std::cerr << "Incompatible options. Use --input <body.inx> for an equipped character; choose --shield or --offhand.\n";
+			return 1;
+		}
+		if (batch) return RunItemExport(argc, argv);
 		// Player batch export mode.
 		if (HasFlag(argc, argv, "--player"))
 			return RunPlayerExport(argc, argv);
@@ -1058,17 +1179,26 @@ int main(int argc, char** argv)
 		// Single-asset export mode.
 		std::string inputValue;
 		std::string outputValue;
-		if (!ReadArgument(argc, argv, "--input", inputValue) || !ReadArgument(argc, argv, "--output", outputValue))
+		if (!ReadArgument(argc, argv, item ? "--item" : "--input", inputValue) || !ReadArgument(argc, argv, "--output", outputValue))
 		{
 			PrintUsage();
 			return 1;
 		}
 
-		const std::filesystem::path inputPath  = inputValue;
+		std::string itemDir;
+		if (!ReadArgument(argc, argv, "--item-dir", itemDir) && !item && (weapon || shield || offhand))
+			itemDir = (AssetExporter::FindClientRoot(std::filesystem::absolute(inputValue)) / "image/Sinimage/Items/DropItem").string();
+		const std::filesystem::path inputPath = item ? FindItem(itemDir, inputValue) : std::filesystem::path(inputValue);
+		if (item && StrToLower(inputPath.extension().string()) != ".smd")
+		{
+			std::cerr << "Expected an item SMD file.\n";
+			return 1;
+		}
 		const std::filesystem::path outputPath = outputValue;
 
 		AssetExporter::LegacyAssetLoader loader;
 		AssetExporter::LegacyAssetLoadOptions loadOptions;
+		loadOptions.ItemLocalSpace = item;
 		loadOptions.IncludeAllLods = HasFlag(argc, argv, "--all-lods");
 		loadOptions.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
 		loadOptions.FlipWinding                  = HasFlag(argc, argv, "--flip-winding");
@@ -1086,6 +1216,12 @@ int main(int argc, char** argv)
 			loadOptions.MotionInxFilePath = motionIniValue;
 
 		std::string subModelValue;
+		if (ReadArgument(argc, argv, "--head", subModelValue))
+		{
+			loadOptions.SubModelPath = subModelValue;
+			if (!loadOptions.SubModelPath.has_parent_path())
+				loadOptions.SubModelPath = inputPath.parent_path() / subModelValue;
+		}
 		if (ReadArgument(argc, argv, "--sub-model", subModelValue) && !subModelValue.empty())
 			loadOptions.SubModelPath = subModelValue;
 
@@ -1104,6 +1240,44 @@ int main(int argc, char** argv)
 			return 2;
 		}
 
+		if (equipped && scene.SkinJointNodeIndices.empty())
+		{
+			std::cerr << "Equipment requires a character with a skeleton. Use a player INX or --bones.\n";
+			return 2;
+		}
+		auto attach = [&](const char* flag, const char* slot, bool left) {
+			std::string value, socket;
+			ReadArgument(argc, argv, flag, value);
+			const auto path = FindItem(itemDir, value, left);
+			if (StrToLower(path.extension().string()) != ".smd" || !std::filesystem::is_regular_file(path))
+			{
+				std::cerr << "Item SMD not found: " << path.string() << "\n";
+				return false;
+			}
+			if (!ReadArgument(argc, argv, left ? "--offhand-bone" : "--weapon-bone", socket))
+			{
+				const auto stem = StrToLower(path.stem().string());
+				if (stem.rfind("itwv", 0) == 0 || stem.rfind("litwv", 0) == 0)
+					socket = left ? "Bip01 L Forearm" : "Bip01 R Forearm";
+				else if (!left) socket = "Bip weapon01";
+				else if (shield || stem.rfind("itds", 0) == 0) socket = "Bip01 L Forearm";
+				else if (stem.rfind("itwd", 0) == 0) socket = "Bip weapon05";
+				else socket = "Bip01 L Hand";
+			}
+			if (loader.AttachItem(path, socket, slot, scene, error, loadOptions)) return true;
+			std::cerr << "Equip failed: " << error << "\n";
+			return false;
+		};
+		if (weapon && !attach("--weapon", "weapon", false)) return 2;
+		if (shield && !attach("--shield", "shield", true)) return 2;
+		if (offhand && !attach("--offhand", "offhand", true)) return 2;
+
+		std::string entries;
+		if (ReadArgument(argc, argv, "--clips", entries) && !SelectClips(scene, entries))
+		{
+			std::cerr << "Invalid, duplicate or unavailable INX entries: " << entries << "\n";
+			return 2;
+		}
 		if (HasFlag(argc, argv, "--no-animation"))
 			scene.Animations.clear();
 

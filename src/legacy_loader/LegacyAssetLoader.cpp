@@ -17,10 +17,11 @@
 
 namespace AssetExporter
 {
-	bool LegacyAssetLoader::Load(const std::filesystem::path& inputPath, LoadedScene& scene, std::string& error, const LegacyAssetLoadOptions& options) const
+	// Explicit heads can themselves be INX/INF descriptors. Resolve their own
+	// model and LOD groups, reusing the body's joint indices and bind pose.
+	static bool LoadInto(const std::filesystem::path& inputPath, LoadedScene& scene, std::string& error,
+		const LegacyAssetLoadOptions& options, const std::map<std::string, BoneData>* sharedBones = nullptr)
 	{
-		scene = {};
-
 		if (inputPath.empty())
 		{
 			error = "Input path is empty.";
@@ -40,14 +41,14 @@ namespace AssetExporter
 
 		std::vector<std::string> secondaryObjects;
 		std::filesystem::path modelPath    = inputPath;
-		std::filesystem::path bonePath     = options.BoneFilePath;
+		std::filesystem::path bonePath     = sharedBones ? std::filesystem::path{} : options.BoneFilePath;
 		std::filesystem::path motionInx = options.MotionInxFilePath;
 		std::filesystem::path subModelPath = options.SubModelPath;
 
 		if (inputExtension == ".inf")
 		{
 			const auto compiled = PreferHeadInx(inputPath);
-			if (compiled != inputPath) return Load(compiled, scene, error, options);
+			if (compiled != inputPath) return LoadInto(compiled, scene, error, options, sharedBones);
 			auto head = ReadHeadInf(inputPath);
 			if (head.Model.empty())
 			{
@@ -218,6 +219,26 @@ namespace AssetExporter
 			return false;
 		}
 
+		if (sharedBones || options.ItemLocalSpace)
+		{
+			if (std::strncmp(fileHeader.Header, kModelHeader, sizeof(kModelHeader) - 1) != 0)
+			{
+				error = "Expected an SMD model: " + modelPath.string();
+				return false;
+			}
+			if (sharedBones)
+			{
+				if (!bonePath.empty() && !options.BoneFilePath.empty() &&
+					!std::filesystem::equivalent(bonePath, options.BoneFilePath))
+				{
+					error = "Head and body reference different skeletons.";
+					return false;
+				}
+				return LoadModel(modelPath, fileHeader, reader, scene, error, options, *sharedBones, secondaryObjects);
+			}
+			return LoadModel(modelPath, fileHeader, reader, scene, error, options, {}, secondaryObjects);
+		}
+
 		// Load bone file first so boneMap is available for LoadModel.
 		std::map<std::string, BoneData> boneMap;
 		if (!bonePath.empty() && std::filesystem::exists(bonePath))
@@ -256,6 +277,17 @@ namespace AssetExporter
 			if (!LoadModel(modelPath, fileHeader, reader, scene, error, options, boneMap, secondaryObjects))
 				return false;
 
+			if (!options.SubModelPath.empty())
+			{
+				const auto savedName = scene.Name;
+				auto headOptions = options;
+				headOptions.SubModelPath.clear();
+				headOptions.BoneFilePath = bonePath;
+				const bool ok = LoadInto(subModelPath, scene, error, headOptions, &boneMap);
+				scene.Name = savedName;
+				return ok;
+			}
+
 			// Player characters have a sub-model (head/face mesh) stored in szSubModelFile.
 			// Load it into the same scene so body and head share the skeleton and animations.
 			if (!subModelPath.empty() && std::filesystem::exists(subModelPath))
@@ -287,5 +319,36 @@ namespace AssetExporter
 		}
 
 		return LoadStage(inputPath, modelPath, fileHeader, reader, scene, error, options);
+	}
+
+	bool LegacyAssetLoader::Load(const std::filesystem::path& inputPath, LoadedScene& scene, std::string& error, const LegacyAssetLoadOptions& options) const
+	{
+		scene = {};
+		return LoadInto(inputPath, scene, error, options);
+	}
+
+	bool LegacyAssetLoader::AttachItem(const std::filesystem::path& path, const std::string& socket,
+		const std::string& slot, LoadedScene& scene, std::string& error, const LegacyAssetLoadOptions& options) const
+	{
+		const auto joint = std::find_if(scene.SkinJointNodeIndices.begin(), scene.SkinJointNodeIndices.end(),
+			[&](int i) { return _stricmp(scene.Nodes[i].Name.c_str(), socket.c_str()) == 0; });
+		if (joint == scene.SkinJointNodeIndices.end())
+		{
+			error = "Missing joint '" + socket + "' for " + slot + " on " + scene.Name;
+			return false;
+		}
+		const int parent = *joint;
+		auto itemOptions = options;
+		itemOptions.ItemLocalSpace = true;
+		itemOptions.SubModelPath.clear();
+		itemOptions.OnlyMaterialIndex = -1;
+		const auto savedName = scene.Name;
+		if (!LoadInto(path, scene, error, itemOptions)) return false;
+		auto& node = scene.Nodes.back();
+		node.ParentIndex = parent;
+		node.Name = slot + "_" + node.Name;
+		scene.Name = savedName;
+		std::cout << "[equip] " << node.Name << " -> " << scene.Nodes[parent].Name << "\n";
+		return true;
 	}
 }

@@ -12,6 +12,8 @@ namespace AssetExporter
 		bool FlipWinding = false;
 		bool IncludeAllLods = false;
 		bool IncludeHiddenFaces = false;
+		// Rigid tools use the original SMD vertex coordinates relative to the grip.
+		bool ItemLocalSpace = false;
 		bool IgnoreTexLink = false;
 		bool UseDiagnosticCheckerTexture = false;
 		bool UseDiagnosticSolidTexture = false;
@@ -38,5 +40,7 @@ namespace AssetExporter
 	{
 	public:
 		bool Load(const std::filesystem::path& inputPath, LoadedScene& scene, std::string& error, const LegacyAssetLoadOptions& options = {}) const;
+		bool AttachItem(const std::filesystem::path& path, const std::string& socket,
+			const std::string& slot, LoadedScene& scene, std::string& error, const LegacyAssetLoadOptions& options = {}) const;
 	};
 }
