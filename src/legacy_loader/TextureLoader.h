@@ -11,6 +11,9 @@ namespace AssetExporter
 		const std::filesystem::path& inputPath, const ParsedMaterial& source,
 		std::size_t index, LoadedScene& scene, const LegacyAssetLoadOptions& options);
 
+	const LegacyTexLink* ResolveTexLink(const std::vector<LegacyTexLink>& links,
+		std::uint32_t base, std::uint32_t address);
+
 	int EnsureDiagnosticCheckerTexture(LoadedScene& scene);
 
 	int EnsureDiagnosticSolidTexture(LoadedScene& scene);

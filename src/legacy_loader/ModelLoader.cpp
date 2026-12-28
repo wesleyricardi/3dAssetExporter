@@ -347,14 +347,9 @@ namespace AssetExporter
 				// serialized address or let a missing link shift subsequent faces.
 				std::uint32_t texLinkAddress = 0;
 				std::memcpy(&texLinkAddress, faceData.data() + faceOff + 32, sizeof(texLinkAddress));
-				const LegacyTexLink* texLink = nullptr;
-				if (!options.IgnoreTexLink && texLinkAddress != 0 && texLinkAddress >= texLinkBase)
-				{
-					const auto offset = texLinkAddress - texLinkBase;
-					const auto index = offset / sizeof(LegacyTexLink);
-					if (offset % sizeof(LegacyTexLink) == 0 && index < texLinks.size())
-						texLink = &texLinks[index];
-				}
+				const auto* texLink = options.IgnoreTexLink ? nullptr : ResolveTexLink(texLinks, texLinkBase, texLinkAddress);
+				const bool hasLightmap = exportedIdx >= 0 && scene.Materials[exportedIdx].LightmapTextureIndex >= 0;
+				const auto* second = hasLightmap && texLink ? ResolveTexLink(texLinks, texLinkBase, texLink->NextTex) : nullptr;
 
 				for (std::size_t k = 0; k < 3; ++k)
 				{
@@ -377,6 +372,13 @@ namespace AssetExporter
 						static constexpr float kFallbackUVs[3][2] = { {0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f} };
 						prim.TexCoords0.push_back(kFallbackUVs[k][0]);
 						prim.TexCoords0.push_back(kFallbackUVs[k][1]);
+					}
+
+					if (hasLightmap)
+					{
+						const auto uv = prim.TexCoords0.size() - 2;
+						prim.TexCoords1.push_back(second ? second->u[k] : prim.TexCoords0[uv]);
+						prim.TexCoords1.push_back(second ? second->v[k] : prim.TexCoords0[uv + 1]);
 					}
 
 					if (hasPhysique && hasBones)

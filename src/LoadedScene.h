@@ -23,6 +23,7 @@ namespace AssetExporter
 	{
 		std::string Name;
 		int BaseColorTextureIndex = -1;
+		int LightmapTextureIndex = -1;
 		bool DoubleSided = false;
 		bool AlphaMask = false;
 		bool AlphaBlend = false;
@@ -36,6 +37,7 @@ namespace AssetExporter
 		std::vector<float> Positions;
 		std::vector<float> Normals;
 		std::vector<float> TexCoords0;
+		std::vector<float> TexCoords1;
 		std::vector<unsigned int> Indices;
 		std::vector<unsigned short> Joints0;  // 4 per vertex
 		std::vector<float> Weights0;          // 4 per vertex, sum=1

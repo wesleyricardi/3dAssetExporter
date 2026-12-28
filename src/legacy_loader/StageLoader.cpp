@@ -270,25 +270,28 @@ namespace AssetExporter
 				primitiveIndex = existing->second;
 			}
 
-			const LegacyTexLink* texLink = nullptr;
-			if (face.TexLink && stage.TexLink)
-			{
-				const std::uint32_t byteOffset = face.TexLink - stage.TexLink;
-				const std::uint32_t texLinkIndex = byteOffset / sizeof(LegacyTexLink);
-				if (texLinkIndex < texLinks.size())
-				{
-					texLink = &texLinks[texLinkIndex];
-				}
-			}
+			const auto* texLink = ResolveTexLink(texLinks, stage.TexLink, face.TexLink);
+			auto& primitive = mesh.Primitives[primitiveIndex];
 
 			AppendVertex(
-				mesh.Primitives[primitiveIndex],
+				primitive,
 				vertices[face.Vertex[0]],
 				vertices[face.Vertex[1]],
 				vertices[face.Vertex[2]],
 				texLink,
 				options.FlipWinding,
 				options.IgnoreTexLink);
+
+			if (materialIndex >= 0 && scene.Materials[materialIndex].LightmapTextureIndex >= 0)
+			{
+				const auto* second = texLink ? ResolveTexLink(texLinks, stage.TexLink, texLink->NextTex) : nullptr;
+				for (std::size_t k = 0; k < 3; ++k)
+				{
+					const auto uv = primitive.TexCoords0.size() - 6 + k * 2;
+					primitive.TexCoords1.push_back(second ? second->u[k] : primitive.TexCoords0[uv]);
+					primitive.TexCoords1.push_back(second ? second->v[k] + 1.0f : primitive.TexCoords0[uv + 1]);
+				}
+			}
 		}
 
 		scene.Meshes.push_back(std::move(mesh));

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -165,6 +166,45 @@ namespace AssetExporter
 			return result;
 		}
 
+		// glTF core has no RGB lightmap slot. Keep the original texture and UV1
+		// for engines, and provide a vertex-sampled preview for standard viewers.
+		std::vector<float> LightmapColors(const LoadedTexture& map, const std::vector<float>& uv)
+		{
+			auto linear = [](unsigned char value)
+			{
+				const float s = value / 255.0f;
+				return s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+			};
+			auto texel = [&](int x, int y, int channel)
+			{
+				x = (x + map.Width) % map.Width;
+				y = (y + map.Height) % map.Height;
+				return linear(map.Pixels[(static_cast<std::size_t>(y) * map.Width + x) * map.Components + channel]);
+			};
+			std::vector<float> colors;
+			colors.reserve(uv.size() / 2 * 3);
+			for (std::size_t i = 0; i < uv.size(); i += 2)
+			{
+				const float u = uv[i], v = uv[i + 1];
+				if (!std::isfinite(u) || !std::isfinite(v))
+				{
+					colors.insert(colors.end(), 3, 1.0f);
+					continue;
+				}
+				const float x = (u - std::floor(u)) * map.Width - 0.5f;
+				const float y = (v - std::floor(v)) * map.Height - 0.5f;
+				const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
+				const float fx = x - x0, fy = y - y0;
+				for (int c = 0; c < 3; ++c)
+				{
+					const float a = (1 - fx) * texel(x0, y0, c) + fx * texel(x0 + 1, y0, c);
+					const float b = (1 - fx) * texel(x0, y0 + 1, c) + fx * texel(x0 + 1, y0 + 1, c);
+					colors.push_back(std::clamp((1 - fy) * a + fy * b, 0.0f, 1.0f));
+				}
+			}
+			return colors;
+		}
+
 		void AppendImages(const LoadedScene& scene, tinygltf::Model& model)
 		{
 			// Single shared sampler: REPEAT on both axes (matches legacy D3D WRAP behavior)
@@ -239,6 +279,13 @@ namespace AssetExporter
 					material.pbrMetallicRoughness.baseColorTexture = textureInfo;
 				}
 
+				if (embedTextures && sourceMaterial.LightmapTextureIndex >= 0)
+				{
+					material.extras = tinygltf::Value(tinygltf::Value::Object{
+						{ "lightmapTexture", tinygltf::Value(sourceMaterial.LightmapTextureIndex) },
+						{ "lightmapTexCoord", tinygltf::Value(1) }
+					});
+				}
 				model.materials.push_back(std::move(material));
 			}
 		}
@@ -411,6 +458,28 @@ namespace AssetExporter
 				if (sourcePrimitive.MaterialIndex >= 0 && sourcePrimitive.MaterialIndex < static_cast<int>(model.materials.size()))
 				{
 					primitive.material = sourcePrimitive.MaterialIndex;
+					const int lightmap = scene.Materials[primitive.material].LightmapTextureIndex;
+					if (embedTextures && lightmap >= 0)
+					{
+						const auto& uv = sourcePrimitive.TexCoords1;
+						if (uv.size() != sourcePrimitive.Positions.size() / 3 * 2)
+						{
+							error = "Missing lightmap coordinates in " + sourceMesh.Name;
+							return false;
+						}
+						auto attribute = [&](const char* name, const std::vector<float>& data, int type)
+						{
+							Align4(buffer.data);
+							const auto offset = buffer.data.size();
+							AppendRaw(buffer.data, data);
+							const int view = CreateBufferView(model, TINYGLTF_TARGET_ARRAY_BUFFER, offset,
+								data.size() * sizeof(float));
+							primitive.attributes[name] = CreateAccessor(model, view, TINYGLTF_COMPONENT_TYPE_FLOAT,
+								static_cast<int>(uv.size() / 2), type, {}, {});
+						};
+						attribute("TEXCOORD_1", uv, TINYGLTF_TYPE_VEC2);
+						attribute("COLOR_0", LightmapColors(scene.Textures[lightmap], uv), TINYGLTF_TYPE_VEC3);
+					}
 				}
 
 				mesh.primitives.push_back(std::move(primitive));

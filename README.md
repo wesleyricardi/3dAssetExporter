@@ -96,3 +96,16 @@ Cada animação recortada pelo INX inclui `extras.inxEntry` (índice original),
 `extras.loop` e `extras.eventSeconds`. O vetor preserva as quatro posições de
 evento. Zero significa posição vazia. Os tempos em segundos são relativos ao
 início do clipe. Cabe ao jogo ler os eventos e controlar a repetição.
+
+### Iluminação de mapas
+
+O exportador conserva o segundo mapa estático multiplicativo com nome contendo
+`LightingMap` ou `LightMap`. Os campos `material.extras.lightmapTexture`
+(índice em `textures`) e `lightmapTexCoord` (1) apontam para a textura RGB e
+`TEXCOORD_1`. Para reproduzir por fragmento, leia as duas texturas como sRGB,
+multiplique as cores em espaço linear e preserve o alfa da base. Desative
+`COLOR_0` nesse material para evitar multiplicar duas vezes.
+
+Visualizadores glTF genéricos usam `COLOR_0` como aproximação por vértice.
+Isso preserva a iluminação ampla, mas pode perder detalhes dentro de triângulos
+grandes. Essa implementação não simula animação de UV nem operações aditivas.

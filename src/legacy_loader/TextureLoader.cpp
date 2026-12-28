@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 
 namespace AssetExporter
 {
@@ -98,6 +99,16 @@ namespace AssetExporter
 		}
 	}
 
+	const LegacyTexLink* ResolveTexLink(const std::vector<LegacyTexLink>& links,
+		std::uint32_t base, std::uint32_t address)
+	{
+		if (!address || address < base) return nullptr;
+		const auto offset = address - base;
+		const auto index = offset / sizeof(LegacyTexLink);
+		if (offset % sizeof(LegacyTexLink) != 0 || index >= links.size()) return nullptr;
+		return &links[index];
+	}
+
 	LoadedMaterial LoadSurfaceMaterial(
 		const std::filesystem::path& inputPath, const ParsedMaterial& source,
 		std::size_t index, LoadedScene& scene, const LegacyAssetLoadOptions& options)
@@ -140,6 +151,21 @@ namespace AssetExporter
 
 		const int textureIndex = LoadTexture(base, mask, scene);
 		material.BaseColorTextureIndex = textureIndex;
+
+		// Static multiplicative lightmaps use their own UVs. Ordinary duplicate
+		// diffuse slots (e.g. Cc008) must not darken the model a second time.
+		const auto op = source.Header.TextureStageState[1];
+		if (!options.IgnoreTexLink && textureIndex >= 0 && source.TextureNames.size() > 1 &&
+			(op == 0 || op == 4) && source.Header.TextureFormState[1] == 0)
+		{
+			const auto layer = ResolveLegacyPath(inputPath, source.TextureNames[1]);
+			auto stem = layer.stem().string();
+			std::transform(stem.begin(), stem.end(), stem.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if ((stem.find("lightingmap") != std::string::npos || stem.find("lightmap") != std::string::npos) &&
+				_wcsicmp(base.lexically_normal().c_str(), layer.lexically_normal().c_str()) != 0)
+				material.LightmapTextureIndex = LoadTexture(layer, {}, scene);
+		}
 		if (textureIndex >= 0 && scene.Textures[textureIndex].Components == 4)
 		{
 			material.AlphaMask = explicitMask && material.Opacity == 1.0f;
