@@ -1,11 +1,13 @@
 #include "ModelLoader.h"
 
 #include "TextureLoader.h"
+#include "PathResolver.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <map>
 
 namespace AssetExporter
@@ -62,6 +64,25 @@ namespace AssetExporter
 		if (!LoadMaterialGroup(reader, fileHeader.MatCounter, modelMats, error))
 		{
 			return false;
+		}
+
+		// Some renamed one-material items (itBC225/228) still point to the
+		// old TGA for both color and alpha. Never replace a valid reference.
+		if (options.ItemLocalSpace && modelMats.size() == 1 && modelMats[0].TextureNames.size() == 1)
+		{
+			auto& base = modelMats[0].TextureNames.front();
+			auto& masks = modelMats[0].TextureAlphaNames;
+			const auto ext = std::filesystem::path(base).extension().string();
+			auto sibling = inputPath;
+			sibling.replace_extension(ext);
+			if ((_stricmp(ext.c_str(), ".tga") == 0 || _stricmp(ext.c_str(), ".bmp") == 0) &&
+				ResolveLegacyPath(inputPath, base).empty() && std::filesystem::is_regular_file(sibling))
+			{
+				std::cerr << "[item] Missing " << base << ", using " << sibling.string() << "\n";
+				if (!masks.empty() && _stricmp(masks.front().c_str(), base.c_str()) == 0)
+					masks.front() = sibling.filename().string();
+				base = sibling.filename().string();
+			}
 		}
 
 		std::vector<int> exportedMatIndex(modelMats.size(), -1);

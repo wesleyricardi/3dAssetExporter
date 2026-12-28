@@ -1,6 +1,7 @@
 """python tests/check_equipment.py AssetExporter.exe ../client"""
 from pathlib import Path
 import json
+import shutil
 import struct
 import subprocess
 import sys
@@ -76,6 +77,19 @@ with tempfile.TemporaryDirectory() as tmp:
         expected.add((x/256, z/256, -y/256))
     actual = set(struct.iter_unpack("<3f", b"".join(positions(single, buf, 0))))
     assert actual and actual <= expected
+
+    for code in ("itBC225", "itBC228"):
+        run("--item", items / (code + ".smd"), "--output", out / "single.glb")
+        single, _ = read(out / "single.glb")
+        assert single["images"][0]["name"].lower() == code.lower() + ".tga"
+        assert single["materials"][0]["alphaMode"] == "MASK"
+    # Restore the original reference in isolation. It must win over the sibling.
+    for name in ("itBC225.smd", "itBC225.tga"):
+        shutil.copyfile(items / name, out / name)
+    shutil.copyfile(items / "itBC228.tga", out / "itBC221.tga")
+    run("--item", out / "itBC225.smd", "--output", out / "single.glb")
+    single, _ = read(out / "single.glb")
+    assert single["images"][0]["name"].lower() == "itbc221.tga"
 
     run("--input", src / "F001.inx", "--weapon", "WV101", "--offhand", "WV101",
         "--no-animation", "--output", hero)
