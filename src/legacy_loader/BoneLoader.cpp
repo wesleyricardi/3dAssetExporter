@@ -4,12 +4,114 @@
 #include <algorithm>
 #include "BinaryReader.h"
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 
 namespace AssetExporter
 {
+	namespace
+	{
+		// Adjacent motion pieces may have different poses at the same tick.
+		// Slice the key array before sampling either clip boundary.
+		struct Key
+		{
+			int tick;
+			std::array<float, 4> value;
+		};
+
+		struct Track
+		{
+			std::vector<Key> keys;
+			std::array<LegacyFramePos, 32> segments{};
+		};
+
+		struct NodeTracks
+		{
+			Track rotation, translation, scale;
+		};
+
+		std::array<float, 4> Interpolate(const Key& a, const Key& b, int tick, bool rotation)
+		{
+			const float t = static_cast<float>(tick - a.tick) / (b.tick - a.tick);
+			float left = 1 - t, right = t;
+			if (rotation)
+			{
+				float dot = 0;
+				for (int i = 0; i < 4; ++i)
+					dot += a.value[i] * b.value[i];
+				// Shortest-arc slerp, with normalized linear interpolation for close keys.
+				if (std::abs(dot) < 0.9995f)
+				{
+					const float angle = std::acos(std::abs(dot));
+					left = std::sin(left * angle) / std::sin(angle);
+					right = std::sin(right * angle) / std::sin(angle);
+				}
+				if (dot < 0) right = -right;
+			}
+			std::array<float, 4> result{};
+			float norm = 0;
+			for (int i = 0; i < 4; ++i)
+			{
+				result[i] = left * a.value[i] + right * b.value[i];
+				norm += result[i] * result[i];
+			}
+			if (rotation && norm > 0)
+				for (float& v : result) v /= std::sqrt(norm);
+			return result;
+		}
+
+		void AppendTrack(LoadedAnimation& animation, int node, const Track& track,
+			const char* path, int segment, int start, int end)
+		{
+			if (track.keys.empty() || end < start) return;
+			auto first = track.keys.begin();
+			auto last = track.keys.end();
+			if (segment >= 0)
+			{
+				const auto& range = track.segments[segment];
+				if (range.PosCnt <= 0 || range.PosNum < 0 ||
+					static_cast<std::size_t>(range.PosNum) + range.PosCnt > track.keys.size())
+					return; // Use the node's static pose for a segment with no keys.
+				first += range.PosNum;
+				last = first + range.PosCnt;
+			}
+
+			const bool rotation = std::strcmp(path, "rotation") == 0;
+			LoadedAnimationChannel channel;
+			channel.NodeIndex = node;
+			channel.Path = path;
+			auto& times = channel.Sampler.Times;
+			auto& values = channel.Sampler.Values;
+			auto emit = [&](int tick, const std::array<float, 4>& value)
+			{
+				const float time = (tick - start) / 4800.0f;
+				if (!times.empty() && time <= times.back()) return;
+				times.push_back(time);
+				values.insert(values.end(), value.begin(), value.begin() + (rotation ? 4 : 3));
+			};
+			auto after = [&](int tick)
+			{
+				return std::upper_bound(first, last, tick,
+					[](int t, const Key& k) { return t < k.tick; });
+			};
+			auto boundary = [&](int tick)
+			{
+				auto next = after(tick);
+				if (next == first) return first->value;
+				const auto& prev = *(next - 1);
+				if (next == last || prev.tick == tick) return prev.value;
+				return Interpolate(prev, *next, tick, rotation);
+			};
+			emit(start, boundary(start));
+			for (auto it = after(start); it != last && it->tick < end; ++it)
+				emit(it->tick, it->value);
+			emit(end, boundary(end));
+			animation.Channels.push_back(std::move(channel));
+		}
+	}
+
 	void ComputeInverseBindMatrix(float qx, float qy, float qz, float qw, float tx, float ty, float tz, float* mat16)
 	{
 		float R[3][3];
@@ -209,8 +311,8 @@ namespace AssetExporter
 			boneNode.Rotation[2] = cqz;
 			boneNode.Rotation[3] = cqw;
 			boneNode.Scale[0] = bsx;
-			boneNode.Scale[1] = bsy;
-			boneNode.Scale[2] = bsz;
+			boneNode.Scale[1] = bsz;
+			boneNode.Scale[2] = bsy;
 			std::cout << "BONE " << name
 			          << "  pos=(" << cpx << "," << cpy << "," << cpz << ")"
 			          << "  scale=(" << bsx << "," << bsy << "," << bsz << ")\n";
@@ -398,10 +500,7 @@ namespace AssetExporter
 		// After coord-convert C (game Z-up -> glTF Y-up): gltf_local = C(conj(q_file)).
 		// This holds for both root and child bones -- no world propagation is needed.
 
-		struct LocalKeyRot { float t; float qx, qy, qz, qw; };  // glTF local, Y-up
-		struct LocalKeyPos { float t; float px, py, pz; };
-		std::map<int, std::vector<LocalKeyRot>> nodeLocalRotKeys;
-		std::map<int, std::vector<LocalKeyPos>> nodeLocalPosKeys;
+		std::map<int, NodeTracks> tracks;
 
 		// Helper: extract quaternion from smFMATRIX (row-major, 16 floats).
 		// The matrix is D3D row-vector style M=R^T(q_file), so this returns conj(q_file).
@@ -489,7 +588,16 @@ namespace AssetExporter
 
 			// TmRot: int32 frame + float x,y,z,w (20 bytes each).
 			// We only need the frame times here; actual rotations come from TmPrevRot below.
-			std::vector<float> rotTimes;
+			std::vector<int> rotTimes;
+			if (nodeIdx >= 0)
+			{
+				auto& node = tracks[nodeIdx];
+				const auto* ranges = objHeader.data() + 696;
+				constexpr std::size_t bytes = 32 * sizeof(LegacyFramePos);
+				std::memcpy(node.rotation.segments.data(), ranges, bytes);
+				std::memcpy(node.translation.segments.data(), ranges + bytes, bytes);
+				std::memcpy(node.scale.segments.data(), ranges + 2 * bytes, bytes);
+			}
 			if (numRot > 0)
 			{
 				bool ok = true;
@@ -501,7 +609,7 @@ namespace AssetExporter
 					  && animReader.Read(dummy) && animReader.Read(dummy)
 					  && animReader.Read(dummy) && animReader.Read(dummy);
 					if (ok && nodeIdx >= 0)
-						rotTimes.push_back(static_cast<float>(frameTick) / 4800.0f);
+						rotTimes.push_back(frameTick);
 				}
 				if (!ok) break;
 			}
@@ -509,7 +617,7 @@ namespace AssetExporter
 			// TmPos: int32 frame + float x,y,z (16 bytes each) -- absolute LOCAL positions.
 			if (numPos > 0 && nodeIdx >= 0)
 			{
-				auto& posKeys = nodeLocalPosKeys[nodeIdx];
+				auto& posKeys = tracks[nodeIdx].translation.keys;
 				bool ok = true;
 				for (std::int32_t ki = 0; ki < numPos && ok; ++ki)
 				{
@@ -519,8 +627,7 @@ namespace AssetExporter
 					  && animReader.Read(kpx) && animReader.Read(kpy) && animReader.Read(kpz);
 					if (ok)
 						// Convert game Z-up -> glTF Y-up: (x,y,z) -> (x,z,-y)
-						posKeys.push_back({ static_cast<float>(frameTick) / 4800.0f,
-							kpx, kpz, -kpy });
+						posKeys.push_back({ frameTick, { kpx, kpz, -kpy } });
 				}
 				if (!ok) break;
 			}
@@ -529,15 +636,28 @@ namespace AssetExporter
 				if (!animReader.Skip(static_cast<std::size_t>(numPos) * 16)) break;
 			}
 
-			// Scale keyframes: skip
-			if (numScl > 0 && !animReader.Skip(static_cast<std::size_t>(numScl) * 16)) break;
+			// Absolute local scale replaces the static scale. Reorder Y/Z
+			// without negating a scale component during basis conversion.
+			for (int k = 0; k < numScl; ++k)
+			{
+				std::int32_t key[4];
+				if (!animReader.Read(key))
+				{
+					error = "Truncated scale track for " + name;
+					return false;
+				}
+				if (nodeIdx >= 0)
+					tracks[nodeIdx].scale.keys.push_back({ key[0], {
+						key[1] * kLegacyFixedPointScale, key[3] * kLegacyFixedPointScale,
+						key[2] * kLegacyFixedPointScale } });
+			}
 
 			// TmPrevRot: numRot * smFMATRIX (64 bytes each) -- absolute LOCAL rotation matrices (game space).
 			// extractQuat returns raw conj(q_file) = the column-vector rotation quaternion.
 			// Apply coord-convert C(qx,qy,qz,qw) -> (qx, qz, -qy, qw) to get glTF local directly.
 			if (numRot > 0 && nodeIdx >= 0 && !rotTimes.empty())
 			{
-				auto& rotKeys = nodeLocalRotKeys[nodeIdx];
+				auto& rotKeys = tracks[nodeIdx].rotation.keys;
 				bool ok = true;
 				for (std::int32_t ki = 0; ki < numRot && ok; ++ki)
 				{
@@ -562,12 +682,12 @@ namespace AssetExporter
 						// Maintain sign continuity to avoid interpolation over the long arc.
 						if (!rotKeys.empty())
 						{
-							const LocalKeyRot& prev = rotKeys.back();
+							const auto& prev = rotKeys.back().value;
 							const float dot =
-								prev.qx * qx +
-								prev.qy * qy +
-								prev.qz * qz +
-								prev.qw * qw;
+								prev[0] * qx +
+								prev[1] * qy +
+								prev[2] * qz +
+								prev[3] * qw;
 
 							if (dot < 0.0f)
 							{
@@ -579,8 +699,7 @@ namespace AssetExporter
 						}
 
 						rotKeys.push_back({
-							rotTimes[static_cast<std::size_t>(ki)],
-							qx, qy, qz, qw
+							rotTimes[static_cast<std::size_t>(ki)], { qx, qy, qz, qw }
 						});
 					}
 				}
@@ -615,11 +734,12 @@ namespace AssetExporter
 		//
 		// Without this offset, clips from merged base SMBs point into the wrong part
 		// of the global timeline, which produces cut / mixed / misnamed animations.
-		if (fileHeader.TmFrameCounter > 0)
+		const int segmentCount = std::clamp(fileHeader.TmFrameCounter, 0, 32);
+		if (segmentCount > 0)
 		{
 			for (AnimClip& clip : clips)
 			{
-				if (clip.MotionFileIdx <= 0 || clip.MotionFileIdx > fileHeader.TmFrameCounter)
+				if (clip.MotionFileIdx <= 0 || clip.MotionFileIdx > segmentCount)
 					continue;
 
 				const LegacyFramePos& framePos =
@@ -651,18 +771,16 @@ namespace AssetExporter
 		if (clips.empty())
 		{
 			// Fallback: single clip covering the whole timeline.
-			float maxT = 0.0f;
-			for (const auto& [ni, keys] : nodeLocalRotKeys)
-				for (const auto& k : keys)
-					maxT = std::max(maxT, k.t);
-			for (const auto& [ni, keys] : nodeLocalPosKeys)
-				for (const auto& k : keys)
-					maxT = std::max(maxT, k.t);
+			int maxTick = 0;
+			for (const auto& [index, node] : tracks)
+				for (const auto* track : { &node.rotation, &node.translation, &node.scale })
+					for (const auto& key : track->keys)
+						maxTick = std::max(maxTick, key.tick);
 
 			AnimClip whole;
 			whole.Name     = bonePath.stem().string();
 			whole.StartSec = 0.0f;
-			whole.EndSec   = maxT;
+			whole.EndSec   = maxTick / 4800.0f;
 			whole.Loop     = false;
 			clips.push_back(std::move(whole));
 		}
@@ -674,55 +792,6 @@ namespace AssetExporter
 				          << (c.Loop ? " LOOP" : "") << "\n";
 		}
 
-		// Helper: find the last keyframe at or before time t in a sorted list.
-		// Returns the index, or -1 if none found.
-		auto lastKeyAtOrBefore = [](const std::vector<LocalKeyRot>& keys, float t) -> int
-		{
-			int result = -1;
-			for (int ki = 0; ki < static_cast<int>(keys.size()); ++ki)
-			{
-				if (keys[static_cast<std::size_t>(ki)].t <= t + 1e-5f)
-					result = ki;
-				else
-					break;
-			}
-			return result;
-		};
-
-		// Helper: remove keyframes with non-strictly-increasing timestamps.
-		// Duplicate timestamps arise when two adjacent ticks round to the same float32
-		// after division by 4800, or when the prepended t=0 frame coincides with the
-		// first real keyframe. The GLTF spec requires strictly increasing input times.
-		auto deduplicateTimes = [](std::vector<LocalKeyRot>& keys)
-		{
-			std::vector<LocalKeyRot> out;
-			float lastT = -1.0f;
-			for (const LocalKeyRot& kf : keys)
-			{
-				if (kf.t > lastT + 1e-7f)
-				{
-					out.push_back(kf);
-					lastT = kf.t;
-				}
-			}
-			keys = std::move(out);
-		};
-
-		auto deduplicatePosTimes = [](std::vector<LocalKeyPos>& keys)
-		{
-			std::vector<LocalKeyPos> out;
-			float lastT = -1.0f;
-			for (const LocalKeyPos& kf : keys)
-			{
-				if (kf.t > lastT + 1e-7f)
-				{
-					out.push_back(kf);
-					lastT = kf.t;
-				}
-			}
-			keys = std::move(out);
-		};
-
 		// --- Emit one LoadedAnimation per clip ---
 		for (const AnimClip& clip : clips)
 		{
@@ -732,108 +801,15 @@ namespace AssetExporter
 			anim.Loop = clip.Loop;
 			anim.EventTicks = clip.EventTicks;
 
-			const float clipStart = clip.StartSec;
-			const float clipEnd   = clip.EndSec;
-
-			for (const BoneEntry& bentry : boneEntries)
+			const int start = static_cast<int>(std::lround(clip.StartSec * 4800.0));
+			const int end = static_cast<int>(std::lround(clip.EndSec * 4800.0));
+			const int segment = clip.MotionFileIdx > 0 && clip.MotionFileIdx <= segmentCount
+				? clip.MotionFileIdx - 1 : -1;
+			for (const auto& [index, node] : tracks)
 			{
-				const int ni = bentry.NodeIndex;
-				const LoadedNode& bindNode = scene.Nodes[static_cast<std::size_t>(ni)];
-
-				// --- Rotation channel ---
-				const auto rotIt = nodeLocalRotKeys.find(ni);
-				if (rotIt != nodeLocalRotKeys.end() && !rotIt->second.empty())
-				{
-					const auto& allKeys = rotIt->second;
-
-					// Collect keyframes inside [clipStart, clipEnd].
-					std::vector<LocalKeyRot> clipped;
-					for (const LocalKeyRot& kf : allKeys)
-					{
-						if (kf.t >= clipStart - 1e-5f && kf.t <= clipEnd + 1e-5f)
-							clipped.push_back({ kf.t - clipStart, kf.qx, kf.qy, kf.qz, kf.qw });
-					}
-
-					// If first clipped keyframe is not at t=0, prepend the pose at clipStart.
-					if (clipped.empty() || clipped.front().t > 1e-5f)
-					{
-						// Find last keyframe at or before clipStart in the full timeline.
-						int idx = lastKeyAtOrBefore(allKeys, clipStart);
-						float bqx, bqy, bqz, bqw;
-						if (idx >= 0)
-						{
-							bqx = allKeys[static_cast<std::size_t>(idx)].qx;
-							bqy = allKeys[static_cast<std::size_t>(idx)].qy;
-							bqz = allKeys[static_cast<std::size_t>(idx)].qz;
-							bqw = allKeys[static_cast<std::size_t>(idx)].qw;
-						}
-						else
-						{
-							bqx = bindNode.Rotation[0];
-							bqy = bindNode.Rotation[1];
-							bqz = bindNode.Rotation[2];
-							bqw = bindNode.Rotation[3];
-						}
-						// Ensure same hemisphere as the first real keyframe in this clip.
-						if (!clipped.empty())
-						{
-							const float dot = bqx*clipped[0].qx + bqy*clipped[0].qy +
-							                  bqz*clipped[0].qz + bqw*clipped[0].qw;
-							if (dot < 0.0f) { bqx=-bqx; bqy=-bqy; bqz=-bqz; bqw=-bqw; }
-						}
-						clipped.insert(clipped.begin(), { 0.0f, bqx, bqy, bqz, bqw });
-					}
-
-					// Remove duplicate timestamps (float32 precision / clip boundary artifacts).
-					deduplicateTimes(clipped);
-
-					if (!clipped.empty())
-					{
-						LoadedAnimationChannel rotChan;
-						rotChan.NodeIndex = ni;
-						rotChan.Path = "rotation";
-						for (const LocalKeyRot& kf : clipped)
-						{
-							rotChan.Sampler.Times.push_back(kf.t);
-							rotChan.Sampler.Values.push_back(kf.qx);
-							rotChan.Sampler.Values.push_back(kf.qy);
-							rotChan.Sampler.Values.push_back(kf.qz);
-							rotChan.Sampler.Values.push_back(kf.qw);
-						}
-						anim.Channels.push_back(std::move(rotChan));
-					}
-				}
-
-				// --- Translation channel ---
-				const auto posIt = nodeLocalPosKeys.find(ni);
-				if (posIt != nodeLocalPosKeys.end() && !posIt->second.empty())
-				{
-					const auto& allPos = posIt->second;
-					std::vector<LocalKeyPos> clippedPos;
-					for (const LocalKeyPos& kf : allPos)
-					{
-						if (kf.t >= clipStart - 1e-5f && kf.t <= clipEnd + 1e-5f)
-							clippedPos.push_back({ kf.t - clipStart, kf.px, kf.py, kf.pz });
-					}
-
-					// Remove duplicate timestamps.
-					deduplicatePosTimes(clippedPos);
-
-					if (!clippedPos.empty())
-					{
-						LoadedAnimationChannel posChan;
-						posChan.NodeIndex = ni;
-						posChan.Path = "translation";
-						for (const LocalKeyPos& kf : clippedPos)
-						{
-							posChan.Sampler.Times.push_back(kf.t);
-							posChan.Sampler.Values.push_back(kf.px);
-							posChan.Sampler.Values.push_back(kf.py);
-							posChan.Sampler.Values.push_back(kf.pz);
-						}
-						anim.Channels.push_back(std::move(posChan));
-					}
-				}
+				AppendTrack(anim, index, node.rotation, "rotation", segment, start, end);
+				AppendTrack(anim, index, node.translation, "translation", segment, start, end);
+				AppendTrack(anim, index, node.scale, "scale", segment, start, end);
 			}
 
 			if (!anim.Channels.empty())
