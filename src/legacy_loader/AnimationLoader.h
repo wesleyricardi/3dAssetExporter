@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -13,6 +14,7 @@ namespace AssetExporter
 		float StartSec      = 0.0f;
 		float EndSec        = 0.0f;
 		bool  Loop          = false;
+		std::array<std::uint32_t, 4> EventTicks{};
 		int   MotionFileIdx = 0;  // 0 = base bone file, >0 = weapon motion file index
 		std::uint32_t State = 0;
 		int EntryIndex      = -1;

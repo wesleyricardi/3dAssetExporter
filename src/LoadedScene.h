@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -73,6 +75,9 @@ namespace AssetExporter
 	{
 		std::string Name;
 		std::vector<LoadedAnimationChannel> Channels;
+		int InxEntry = -1;
+		bool Loop = false;
+		std::array<std::uint32_t, 4> EventTicks{};
 	};
 
 	struct LoadedScene

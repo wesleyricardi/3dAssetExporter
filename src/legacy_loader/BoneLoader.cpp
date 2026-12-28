@@ -728,6 +728,9 @@ namespace AssetExporter
 		{
 			LoadedAnimation anim;
 			anim.Name = clip.Name;
+			anim.InxEntry = clip.EntryIndex;
+			anim.Loop = clip.Loop;
+			anim.EventTicks = clip.EventTicks;
 
 			const float clipStart = clip.StartSec;
 			const float clipEnd   = clip.EndSec;

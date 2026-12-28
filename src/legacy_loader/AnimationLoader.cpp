@@ -506,6 +506,8 @@ namespace AssetExporter
 			clip.StartSec      = static_cast<float>(startFrame) / 30.0f;
 			clip.EndSec        = static_cast<float>(endFrame)   / 30.0f;
 			clip.Loop          = (repeat != 0);
+			for (std::size_t slot = 0; slot < clip.EventTicks.size(); ++slot)
+				clip.EventTicks[slot] = readU32(base + 20 + 4 * slot);
 			clip.MotionFileIdx = motionFrame;
 			clip.State         = state;
 			clip.EntryIndex    = static_cast<int>(i);

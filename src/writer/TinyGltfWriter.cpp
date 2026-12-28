@@ -574,6 +574,18 @@ namespace AssetExporter
 		{
 			tinygltf::Animation anim;
 			anim.name = srcAnim.Name;
+			if (srcAnim.InxEntry >= 0)
+			{
+				// INX event ticks are offsets within the clip, not the merged SMB.
+				tinygltf::Value::Array times;
+				for (auto tick : srcAnim.EventTicks)
+					times.emplace_back(tick / 4800.0);
+				anim.extras = tinygltf::Value(tinygltf::Value::Object{
+					{ "inxEntry", tinygltf::Value(srcAnim.InxEntry) },
+					{ "loop", tinygltf::Value(srcAnim.Loop) },
+					{ "eventSeconds", tinygltf::Value(std::move(times)) }
+				});
+			}
 
 			for (const LoadedAnimationChannel& srcChan : srcAnim.Channels)
 			{

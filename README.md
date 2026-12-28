@@ -89,3 +89,10 @@ Use `--all-lods` para inspecionar todos os níveis juntos. Um SMD avulso não
 possui a seleção de grupos do INX. Objetos compartilhados são mantidos.
 `--include-hidden` inclui faces de materiais sem referências estáticas nem
 animadas. Ambas as opções funcionam também em `--player`.
+
+### Eventos de animação
+
+Cada animação recortada pelo INX inclui `extras.inxEntry` (índice original),
+`extras.loop` e `extras.eventSeconds`. O vetor preserva as quatro posições de
+evento. Zero significa posição vazia. Os tempos em segundos são relativos ao
+início do clipe. Cabe ao jogo ler os eventos e controlar a repetição.
