@@ -109,3 +109,10 @@ multiplique as cores em espaço linear e preserve o alfa da base. Desative
 Visualizadores glTF genéricos usam `COLOR_0` como aproximação por vértice.
 Isso preserva a iluminação ampla, mas pode perder detalhes dentro de triângulos
 grandes. Essa implementação não simula animação de UV nem operações aditivas.
+
+### Animações modulares
+
+Quando o SMB principal contém todos os segmentos do INX, o modo `--player`
+gera `skeleton/base.glb` e `skeleton/weapon/armed_NN.glb` a partir dele.
+A numeração acompanha os segmentos extras em ordem crescente de MotionFrame.
+Ela não corresponde necessariamente ao sufixo de um arquivo avulso de arma.

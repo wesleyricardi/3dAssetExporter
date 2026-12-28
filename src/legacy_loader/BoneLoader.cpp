@@ -798,6 +798,7 @@ namespace AssetExporter
 			LoadedAnimation anim;
 			anim.Name = clip.Name;
 			anim.InxEntry = clip.EntryIndex;
+			anim.MotionFileIndex = clip.MotionFileIdx;
 			anim.Loop = clip.Loop;
 			anim.EventTicks = clip.EventTicks;
 

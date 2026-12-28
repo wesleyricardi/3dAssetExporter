@@ -78,6 +78,7 @@ namespace AssetExporter
 		std::string Name;
 		std::vector<LoadedAnimationChannel> Channels;
 		int InxEntry = -1;
+		int MotionFileIndex = 0;
 		bool Loop = false;
 		std::array<std::uint32_t, 4> EventTicks{};
 	};

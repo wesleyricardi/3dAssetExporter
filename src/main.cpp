@@ -1,5 +1,6 @@
 #include "LoadedScene.h"
 #include "legacy_loader/AnimationLoader.h"
+#include "legacy_loader/LegacyFormats.h"
 #include "legacy_loader/LegacyAssetLoader.h"
 #include "writer/TinyGltfWriter.h"
 
@@ -668,6 +669,17 @@ namespace
 			if (!bodyFiles.empty())
 				sourceBody = &bodyFiles.front();
 
+			// Numbered standalone files are not ordered like the INX segments.
+			// Use the merged SMB itself when it covers the complete motion table.
+			bool splitMerged = false;
+			if (doMotionSets && !extraMotionFrames.empty())
+			{
+				AssetExporter::LegacyDataFileHeader header{};
+				std::ifstream stream(boneSmbPath, std::ios::binary);
+				if (stream.read(reinterpret_cast<char*>(&header), sizeof(header)))
+					splitMerged = header.TmFrameCounter >= extraMotionFrames.back() &&
+						header.TmFrameCounter <= 32;
+			}
 			if (sourceBody)
 			{
 				const std::filesystem::path skelGlb = skelDir / "base.glb";
@@ -675,7 +687,7 @@ namespace
 				AssetExporter::LegacyAssetLoader loader;
 				AssetExporter::LoadedScene skelScene;
 				AssetExporter::LegacyAssetLoadOptions baseSkeletonOptions = exportOptions;
-				if (baseMotionFrameMin >= 0 && baseMotionFrameMax >= baseMotionFrameMin)
+				if (!splitMerged && baseMotionFrameMin >= 0 && baseMotionFrameMax >= baseMotionFrameMin)
 				{
 					baseSkeletonOptions.MotionFileFilter    = baseMotionFrameMin;
 					baseSkeletonOptions.MotionFileFilterMax = baseMotionFrameMax;
@@ -690,6 +702,36 @@ namespace
 						node.MeshIndex = -1;
 
 					AssetExporter::TinyGltfWriter writer;
+					if (splitMerged)
+					{
+						const auto weaponDir = skelDir / "weapon";
+						std::filesystem::create_directories(weaponDir);
+						auto clips = std::move(skelScene.Animations);
+						for (std::size_t i = 0; i < extraMotionFrames.size(); ++i)
+						{
+							const int segment = extraMotionFrames[i];
+							skelScene.Animations.clear();
+							for (auto& clip : clips)
+								if (clip.MotionFileIndex == segment)
+									skelScene.Animations.push_back(std::move(clip));
+							char filename[32];
+							std::snprintf(filename, sizeof(filename), "armed_%02d.glb", static_cast<int>(i + 1));
+							if (skelScene.Animations.empty() || !writer.Write(skelScene, weaponDir / filename, skelError))
+							{
+								std::cerr << "  [skel] FAILED " << filename << ": "
+								          << (skelScene.Animations.empty() ? "empty motion segment" : skelError) << "\n";
+								++failed;
+								continue;
+							}
+							std::cout << "  [skel] " << filename << " <- MotionFrame " << segment
+							          << " (" << skelScene.Animations.size() << " clips)\n";
+							++exported;
+						}
+						skelScene.Animations.clear();
+						for (auto& clip : clips)
+							if (clip.MotionFileIndex >= baseMotionFrameMin && clip.MotionFileIndex <= baseMotionFrameMax)
+								skelScene.Animations.push_back(std::move(clip));
+					}
 					if (writer.Write(skelScene, skelGlb, skelError))
 					{
 						std::cout << "  [skel] base.glb ("
@@ -726,7 +768,7 @@ namespace
 			// Clip naming convention for Bevy / modern engines:
 			//   {weapon_type}_{variant:02d}  e.g. "axe_01", "sword_13", "pike_05"
 			// ------------------------------------------------------------------
-			if (doMotionSets && !bipStem.empty() && sourceBody)
+			if (!splitMerged && doMotionSets && !bipStem.empty() && sourceBody)
 			{
 				const std::vector<std::filesystem::path> motionFiles =
 					CollectMotionFiles(inputDir, bipStem);
@@ -797,7 +839,7 @@ namespace
 					motionOpts.MotionInxFilePath = !companionInx.empty()
 						? companionInx
 						: motionInxPath;
-					motionOpts.MotionFileFilter = motionFileFilter;
+					motionOpts.MotionFileFilter = companionInx.empty() ? motionFileFilter : -1;
 
 					std::string motionError;
 					AssetExporter::LegacyAssetLoader loader;
