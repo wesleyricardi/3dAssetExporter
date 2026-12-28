@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -492,7 +493,7 @@ namespace
 		return writer.Write(scene, outputPath, error);
 	}
 
-	static int RunPlayerExport(int argc, char** argv)
+	static int RunPlayerExport(int argc, char** argv, AssetExporter::LegacyAssetLoadOptions exportOptions)
 	{
 		std::string inputPathValue, outputPathValue, classValue;
 		std::string onlyBody, onlyHead;
@@ -605,7 +606,6 @@ namespace
 		}
 
 		// Load options shared by all exports.
-		AssetExporter::LegacyAssetLoadOptions exportOptions;
 		exportOptions.IncludeAllLods = HasFlag(argc, argv, "--all-lods");
 		exportOptions.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
 		exportOptions.BoneFilePath      = boneSmbPath;
@@ -984,7 +984,7 @@ namespace
 		return directory / path;
 	}
 
-	int RunItemExport(int argc, char** argv)
+	int RunItemExport(int argc, char** argv, AssetExporter::LegacyAssetLoadOptions options)
 	{
 		std::string source, destination, prefix;
 		if (!ReadArgument(argc, argv, "--input-path", source) || !std::filesystem::is_directory(source) ||
@@ -1007,7 +1007,6 @@ namespace
 		}
 		std::sort(files.begin(), files.end());
 		std::filesystem::create_directories(destination);
-		AssetExporter::LegacyAssetLoadOptions options;
 		options.ItemLocalSpace = true;
 		options.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
 		options.FlipWinding = HasFlag(argc, argv, "--flip-winding");
@@ -1051,9 +1050,75 @@ namespace
 		return true;
 	}
 
+	// Map objects already use map coordinates. Keep them as separate roots
+	// because the stage mesh itself carries a Z-up to Y-up conversion.
+	bool AppendStageObjects(AssetExporter::LoadedScene& scene, const std::filesystem::path& folder,
+		const std::filesystem::path& list, AssetExporter::LegacyAssetLoadOptions options)
+	{
+		std::ifstream input(list);
+		options.StageObject = true;
+		options.CollisionOutput = nullptr;
+		AssetExporter::LegacyAssetLoader loader;
+		std::string file, error;
+		int count = 0;
+		while (std::getline(input, file))
+		{
+			if (file.empty() || file.front() == '#') continue;
+			const auto path = folder / file;
+			AssetExporter::LoadedScene part;
+			if (StrToLower(path.extension().string()) != ".smd" || !loader.Load(path, part, error, options))
+			{
+				std::cerr << "Stage object failed: " << path.string() << " " << error << "\n";
+				return false;
+			}
+			const int nodes = static_cast<int>(scene.Nodes.size());
+			const int meshes = static_cast<int>(scene.Meshes.size());
+			const int materials = static_cast<int>(scene.Materials.size());
+			const int textures = static_cast<int>(scene.Textures.size());
+			for (auto& texture : part.Textures)
+			{
+				texture.Name = "prop_" + std::to_string(count) + "_" + texture.Name;
+				scene.Textures.push_back(std::move(texture));
+			}
+			for (auto& material : part.Materials)
+			{
+				if (material.BaseColorTextureIndex >= 0) material.BaseColorTextureIndex += textures;
+				if (material.LightmapTextureIndex >= 0) material.LightmapTextureIndex += textures;
+				scene.Materials.push_back(std::move(material));
+			}
+			for (auto& mesh : part.Meshes)
+			{
+				for (auto& p : mesh.Primitives)
+					if (p.MaterialIndex >= 0) p.MaterialIndex += materials;
+				scene.Meshes.push_back(std::move(mesh));
+			}
+			for (auto& node : part.Nodes)
+			{
+				if (node.ParentIndex >= 0) node.ParentIndex += nodes;
+				if (node.MeshIndex >= 0) node.MeshIndex += meshes;
+				scene.Nodes.push_back(std::move(node));
+			}
+			for (auto& animation : part.Animations)
+			{
+				for (auto& channel : animation.Channels) channel.NodeIndex += nodes;
+				scene.Animations.push_back(std::move(animation));
+			}
+			++count;
+		}
+		if (!input.eof() || !count)
+		{
+			std::cerr << "Unreadable or empty stage object list: " << list.string() << "\n";
+			return false;
+		}
+		return true;
+	}
+
 	void PrintUsage()
 	{
 		std::cout << "AssetExporter offline\n\n";
+		std::cout << "  AssetExporter --stage-object --input <animated.smd> --output <prop.glb>\n";
+		std::cout << "  AssetExporter --input <map.smd> --stage-objects <list.txt> --output <map.glb>\n";
+		std::cout << "Models: --normals legacy (default) | flat | smooth [--smooth-angle 0..180] (default 100 degrees)\n";
 		std::cout << "Model flags (single or player): --all-lods --include-hidden\n";
 		std::cout << "Single asset:\n";
 		std::cout << "  AssetExporter --input <asset> --output <asset.glb>\n";
@@ -1111,6 +1176,37 @@ int main(int argc, char** argv)
 			return 1;
 		}
 
+		AssetExporter::LegacyAssetLoadOptions loadOptions;
+		std::string mode, angle;
+		if (HasFlag(argc, argv, "--normals"))
+		{
+			ReadArgument(argc, argv, "--normals", mode);
+			if (mode == "flat") loadOptions.Normals = AssetExporter::NormalMode::Flat;
+			else if (mode == "smooth" || mode == "modern") loadOptions.Normals = AssetExporter::NormalMode::Smooth;
+			else if (mode != "legacy")
+			{
+				std::cerr << "Use --normals legacy, flat or smooth.\n";
+				return 1;
+			}
+		}
+		if (HasFlag(argc, argv, "--smooth-angle"))
+		{
+			ReadArgument(argc, argv, "--smooth-angle", angle);
+			auto& value = loadOptions.SmoothAngle;
+			const auto end = angle.data() + angle.size();
+			const auto parsed = std::from_chars(angle.data(), end, value);
+			if (loadOptions.Normals != AssetExporter::NormalMode::Smooth || parsed.ec != std::errc{} ||
+				parsed.ptr != end || !std::isfinite(value) || value < 0 || value > 180)
+			{
+				std::cerr << "Use --normals smooth --smooth-angle <0..180>.\n";
+				return 1;
+			}
+		}
+		if (!mode.empty() && HasFlag(argc, argv, "--omit-normals"))
+		{
+			std::cerr << "Cannot combine --omit-normals and --normals.\n";
+			return 1;
+		}
 		const bool item = HasFlag(argc, argv, "--item");
 		const bool batch = HasFlag(argc, argv, "--items");
 		const bool player = HasFlag(argc, argv, "--player");
@@ -1119,6 +1215,21 @@ int main(int argc, char** argv)
 		const bool offhand = HasFlag(argc, argv, "--offhand");
 		const bool equipped = weapon || shield || offhand || HasFlag(argc, argv, "--head");
 		const bool clips = HasFlag(argc, argv, "--clips");
+		loadOptions.StageObject = HasFlag(argc, argv, "--stage-object");
+		std::string stageList;
+		if (HasFlag(argc, argv, "--stage-objects") && (loadOptions.StageObject || !HasFlag(argc, argv, "--input") ||
+			!ReadArgument(argc, argv, "--stage-objects", stageList) || stageList.empty() || stageList.rfind("--", 0) == 0))
+		{
+			std::cerr << "Expected --input <map.smd> --stage-objects <list.txt>.\n";
+			return 1;
+		}
+		if (loadOptions.StageObject && (!HasFlag(argc, argv, "--input") || equipped || clips ||
+			HasFlag(argc, argv, "--bones") || HasFlag(argc, argv, "--collision-output") ||
+			HasFlag(argc, argv, "--sub-model") || HasFlag(argc, argv, "--motion-ini")))
+		{
+			std::cerr << "Use --stage-object with a rigid SMD and --output.\n";
+			return 1;
+		}
 		for (const char* flag : { "--item", "--weapon", "--shield", "--head", "--offhand",
 			"--weapon-bone", "--offhand-bone", "--item-dir", "--clips" })
 		{
@@ -1141,10 +1252,10 @@ int main(int argc, char** argv)
 			std::cerr << "Incompatible options. Use --input <body.inx> for an equipped character; choose --shield or --offhand.\n";
 			return 1;
 		}
-		if (batch) return RunItemExport(argc, argv);
+		if (batch) return RunItemExport(argc, argv, loadOptions);
 		// Player batch export mode.
 		if (HasFlag(argc, argv, "--player"))
-			return RunPlayerExport(argc, argv);
+			return RunPlayerExport(argc, argv, loadOptions);
 
 		// Misc output-only modes.
 		std::string outputOnlyValue;
@@ -1197,7 +1308,6 @@ int main(int argc, char** argv)
 		const std::filesystem::path outputPath = outputValue;
 
 		AssetExporter::LegacyAssetLoader loader;
-		AssetExporter::LegacyAssetLoadOptions loadOptions;
 		loadOptions.ItemLocalSpace = item;
 		loadOptions.IncludeAllLods = HasFlag(argc, argv, "--all-lods");
 		loadOptions.IncludeHiddenFaces = HasFlag(argc, argv, "--include-hidden");
@@ -1240,6 +1350,18 @@ int main(int argc, char** argv)
 			return 2;
 		}
 
+		if (!stageList.empty())
+		{
+			std::ifstream stage(inputPath, std::ios::binary);
+			AssetExporter::LegacyDataFileHeader header{};
+			if (!stage.read(reinterpret_cast<char*>(&header), sizeof(header)) ||
+				std::string(header.Header, sizeof(AssetExporter::kStageHeader)-1) != AssetExporter::kStageHeader)
+			{
+				std::cerr << "--stage-objects requires a stage SMD.\n";
+				return 2;
+			}
+			if (!AppendStageObjects(scene, inputPath.parent_path(), stageList, loadOptions)) return 2;
+		}
 		if (equipped && scene.SkinJointNodeIndices.empty())
 		{
 			std::cerr << "Equipment requires a character with a skeleton. Use a player INX or --bones.\n";

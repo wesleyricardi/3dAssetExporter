@@ -151,7 +151,7 @@ namespace AssetExporter
 		std::string& error,
 		const std::filesystem::path& inxPath,
 		int motionFileFilter,
-		int motionFileFilterMax)
+		int motionFileFilterMax, bool stageObject)
 	{
 		BinaryReader reader(bonePath);
 		if (!reader.IsOpen())
@@ -721,7 +721,7 @@ namespace AssetExporter
 		// Try to read clip ranges from a .inx file (binary smMODELINFO).
 		// If none available, export the whole timeline as one clip.
 		std::filesystem::path resolvedInx = inxPath;
-		if (resolvedInx.empty())
+		if (!stageObject && resolvedInx.empty())
 			resolvedInx = FindInxNear(bonePath);
 
 		std::vector<AnimClip> clips = ReadAnimClipsFromInx(resolvedInx);
@@ -781,7 +781,19 @@ namespace AssetExporter
 			whole.Name     = bonePath.stem().string();
 			whole.StartSec = 0.0f;
 			whole.EndSec   = maxTick / 4800.0f;
-			whole.Loop     = false;
+			whole.Loop     = stageObject;
+			if (stageObject)
+			{
+				// smPAT3D::AddObject prefers the last position key, then rotation.
+				int last = 0;
+				for (const auto& pair : tracks)
+				{
+					const auto& node = pair.second;
+					if (!node.translation.keys.empty()) last = std::max(last, node.translation.keys.back().tick);
+					else if (!node.rotation.keys.empty()) last = std::max(last, node.rotation.keys.back().tick);
+				}
+				if (last > 0) whole.EndSec = last / 4800.0f;
+			}
 			clips.push_back(std::move(whole));
 		}
 		else
@@ -814,6 +826,10 @@ namespace AssetExporter
 				AppendTrack(anim, index, node.scale, "scale", segment, start, end);
 			}
 
+			// smSTAGE_OBJECT::Draw advances by two ticks per millisecond.
+			if (stageObject)
+				for (auto& channel : anim.Channels)
+					for (float& time : channel.Sampler.Times) time *= 4800.0f / 2000.0f;
 			if (!anim.Channels.empty())
 				scene.Animations.push_back(std::move(anim));
 		}

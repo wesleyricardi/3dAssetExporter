@@ -1,0 +1,15 @@
+# field.cpp, village-2, base configuration without WORLDCUP_FIELD
+v-ani01.smd
+v-ani02.smd
+v-ani03.smd
+v-ani04.smd
+v-ani05.smd
+v-ani06.smd
+v-ani07.smd
+v-ani08.smd
+v-ani09.smd
+v-ani10.smd
+v-ani11.smd
+v-ani12.smd
+v-ani13.smd
+v-ani14.smd

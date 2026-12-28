@@ -36,5 +36,5 @@ namespace AssetExporter
 		std::string& error,
 		const std::filesystem::path& inxPath = {},
 		int motionFileFilter = -1,
-		int motionFileFilterMax = -1);
+		int motionFileFilterMax = -1, bool stageObject = false);
 }

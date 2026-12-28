@@ -662,6 +662,8 @@ namespace AssetExporter
 				}
 				anim.extras = tinygltf::Value(std::move(metadata));
 			}
+			else if (srcAnim.Loop)
+				anim.extras = tinygltf::Value(tinygltf::Value::Object{{"loop", tinygltf::Value(true)}});
 
 			for (const LoadedAnimationChannel& srcChan : srcAnim.Channels)
 			{

@@ -107,6 +107,47 @@ coordenadas locais de encaixe do objeto. O filtro por prefixo ignora
 maiúsculas e minúsculas. Se um item falhar, o lote continua e devolve
 código diferente de zero ao final.
 
+### Iluminação de personagens, itens e objetos
+
+| Opção | Resultado |
+|---|---|
+| `--normals legacy` | Padrão. Recalcula uma média de normais das faces visíveis por vértice original, seguindo o princípio de SetGNormals |
+| `--normals flat` | Uma normal por triângulo, como nas versões anteriores |
+| `--normals smooth --smooth-angle 100` | Média ponderada pelo ângulo de cada canto. Aceita 0 a 180 graus entre faces. Também aceita `modern` |
+
+Os modos funcionam com personagem montado, peças de `--player`, itens e objetos
+rígidos de mapa. Preserve as normais importadas na engine. A opção não afeta
+o terreno, a colisão, os pesos de animação ou a silhueta. O cálculo usa o
+índice original dentro de cada objeto, inclusive nas costuras de UV. A média
+legada é normalizada para glTF e pode divergir do original por quantização
+e exclusão de triângulos ocultos. Para armas angulosas, experimente 35 graus.
+
+### Objetos animados dos mapas
+
+Exemplo a partir da pasta que contém o cliente e o projeto.
+
+```powershell
+$exe = ".\AssetExporter\build\AssetExporter\Release\AssetExporter.exe"
+& $exe --input client\Field\ricarten\village-2.smd --stage-objects AssetExporter\maps\ricarten.txt --output Ricarten.glb --collision-output colisao.glb
+& $exe --stage-object --input client\Field\ricarten\v-ani02.smd --output objeto.glb
+```
+
+A lista contém um caminho SMD por linha, relativo ao diretório do mapa.
+Linhas iniciadas por # são comentários. A lista de Ricarten segue os 14
+registros AddStageObject de field.cpp sem o evento WORLDCUP_FIELD.
+Cada objeto tem seus pivôs e coordenadas de mapa. Ao importar o arquivo
+completo, inicie todos os clipes em paralelo com repetição independente
+(`animation.extras.loop`). Alguns visualizadores iniciam só o primeiro.
+O relógio usa 2.000 ticks por segundo como smSTAGE_OBJECT::Draw. O GLB
+repete a partir de zero, sem o ajuste de retorno de 160 ticks do cliente.
+
+O modo cobre SMD rígido com chaves próprias de posição, rotação e escala.
+Objetos com esqueleto externo, eventos e texturas animadas precisam de
+tratamento separado. A colisão inclui só as faces físicas do terreno.
+Fumaça, faíscas e efeitos disparados por horário, proximidade ou ações
+precisam de emissores e regras na engine. Um efeito feito com uma malha
+animada pode já aparecer entre os objetos. Não duplique o efeito.
+
 ### Compilação
 
 No Developer PowerShell com MSVC v143, Windows SDK e MSBuild, execute a partir

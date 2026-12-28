@@ -14,6 +14,43 @@ namespace AssetExporter
 {
 	namespace
 	{
+		struct Corner
+		{
+			std::size_t Primitive, Offset;
+			std::array<float, 3> Normal;
+			float Weight;
+		};
+
+		// Group by original SMD vertex, before UV/material splits. Never weld
+		// coincident but disconnected parts or vertices from different objects.
+		void SmoothCorners(LoadedMesh& mesh, const std::vector<std::vector<Corner>>& groups,
+			const LegacyAssetLoadOptions& options)
+		{
+			const bool legacy = options.Normals == NormalMode::Legacy;
+			const float limit = std::cos(options.SmoothAngle * 0.01745329252f);
+			for (const auto& group : groups)
+			{
+				if (group.size() < 2) continue;
+				// SetGNormals gives each incident unit face normal equal weight.
+				// Smooth uses the angle at each corner to reduce triangulation bias.
+				for (const auto& dest : group)
+				{
+					std::array<float, 3> sum{};
+					for (const auto& src : group)
+					{
+						const auto& a = src.Normal;
+						const auto& b = dest.Normal;
+						if (!legacy && a[0]*b[0]+a[1]*b[1]+a[2]*b[2] < limit - 1e-6f) continue;
+						for (int c = 0; c < 3; ++c) sum[c] += a[c] * src.Weight;
+					}
+					const float len = std::sqrt(sum[0]*sum[0]+sum[1]*sum[1]+sum[2]*sum[2]);
+					if (len < 1e-6f) continue;
+					auto& out = mesh.Primitives[dest.Primitive].Normals;
+					for (int c = 0; c < 3; ++c) out[dest.Offset + c] = sum[c] / len;
+				}
+			}
+		}
+
 		// The legacy renderer alpha-tests TGA tools and armor while still writing
 		// depth. glTF BLEND can instead show the inside of a solid object. Only
 		// infer a cutout when intermediate alpha is confined to its feathered edge.
@@ -127,17 +164,18 @@ namespace AssetExporter
 		}
 
 		std::vector<int> exportedMatIndex(modelMats.size(), -1);
-		for (std::size_t mi = 0; mi < modelMats.size(); ++mi)
+		auto loadMaterial = [&](std::size_t mi)
 		{
-			if (options.OnlyMaterialIndex >= 0 && static_cast<int>(mi) != options.OnlyMaterialIndex)
-			{
-				continue;
-			}
-
 			exportedMatIndex[mi] = static_cast<int>(scene.Materials.size());
 			scene.Materials.push_back(LoadSurfaceMaterial(inputPath, modelMats[mi], mi, scene, options));
 			ClassifyModelAlpha(scene.Materials.back(), scene);
-		}
+		};
+		// Rigid map objects can carry the entire map's material table,
+		// including stale filenames in slots never used by this object.
+		if (!options.StageObject)
+			for (std::size_t mi = 0; mi < modelMats.size(); ++mi)
+				if (options.OnlyMaterialIndex < 0 || static_cast<int>(mi) == options.OnlyMaterialIndex)
+					loadMaterial(mi);
 
 		// Object geometry. After reading all material blocks the stream is positioned
 		// directly at the first 2236-byte object header.
@@ -184,7 +222,7 @@ namespace AssetExporter
 			const std::int32_t numScl     = readI32(692);
 			const std::int32_t numUnk     = numRot; // numunk == numrot per smdreader.cpp
 			const bool hasPhysique        = readI32(0x10) != 0;
-			if (options.ItemLocalSpace && hasPhysique)
+			if ((options.ItemLocalSpace || options.StageObject) && hasPhysique)
 			{
 				error = "Expected a rigid item, found a skinned mesh: " + inputPath.string();
 				return false;
@@ -281,6 +319,8 @@ namespace AssetExporter
 			}
 
 			// Emit one triangle per face, grouped by material index.
+			std::vector<std::vector<Corner>> groups;
+			if (options.Normals != NormalMode::Flat) groups.resize(numVertex);
 			for (std::int32_t fi = 0; fi < numFaces; ++fi)
 			{
 				const std::size_t faceOff = static_cast<std::size_t>(fi) * 36;
@@ -313,6 +353,8 @@ namespace AssetExporter
 						continue;
 				}
 
+				if (options.StageObject && localMat < static_cast<int>(modelMats.size()) && exportedMatIndex[localMat] < 0)
+					loadMaterial(localMat);
 				const int exportedIdx =
 					(localMat >= 0 && localMat < static_cast<int>(exportedMatIndex.size()))
 					? exportedMatIndex[static_cast<std::size_t>(localMat)]
@@ -343,7 +385,7 @@ namespace AssetExporter
 					const std::uint16_t vi = verts[k];
 					// smPAT3D::SetFrame copies the parent's world matrix for a linked
 					// tool. Applying the object's inverse bind here would shift the grip.
-					if (options.ItemLocalSpace)
+					if (options.ItemLocalSpace || options.StageObject)
 					{
 						std::int32_t xyz[3];
 						std::memcpy(xyz, vertData.data() + static_cast<std::size_t>(vi) * 24, sizeof(xyz));
@@ -436,6 +478,18 @@ namespace AssetExporter
 					prim.Positions.push_back(pts[k][2]);
 					prim.Positions.push_back(-pts[k][1]);
 
+					if (!groups.empty())
+					{
+						float weight = 1.0f;
+						if (options.Normals == NormalMode::Smooth)
+						{
+							float dot = 0;
+							for (int c = 0; c < 3; ++c)
+								dot += (pts[(k+1)%3][c]-pts[k][c]) * (pts[(k+2)%3][c]-pts[k][c]);
+							weight = std::atan2(nlen, dot);
+						}
+						groups[verts[k]].push_back({primIdx, prim.Normals.size(), {nx, nz, -ny}, weight});
+					}
 					prim.Normals.push_back(nx);
 					prim.Normals.push_back(nz);
 					prim.Normals.push_back(-ny);
@@ -490,8 +544,21 @@ namespace AssetExporter
 				prim.Indices.push_back(baseIdx + (options.FlipWinding ? 2u : 1u));
 				prim.Indices.push_back(baseIdx + (options.FlipWinding ? 1u : 2u));
 			}
+			if (!groups.empty()) SmoothCorners(mesh, groups, options);
+			if (options.StageObject && !mesh.Primitives.empty())
+			{
+				// Preserve the SMD pivot. Animated objects must not share one
+				// mesh across independently moving nodes.
+				auto& node = scene.Nodes.at(objIdx);
+				mesh.Name = node.Name + "_mesh";
+				node.MeshIndex = static_cast<int>(scene.Meshes.size());
+				scene.Meshes.push_back(std::move(mesh));
+				mesh = {};
+				primitiveByMaterial.clear();
+			}
 		}
 
+		if (options.StageObject && !scene.Meshes.empty()) return true;
 		if (std::none_of(mesh.Primitives.begin(), mesh.Primitives.end(),
 			[](const LoadedPrimitive& p) { return !p.Indices.empty(); }))
 		{

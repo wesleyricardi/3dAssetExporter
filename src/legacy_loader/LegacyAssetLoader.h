@@ -7,13 +7,18 @@
 
 namespace AssetExporter
 {
+	enum class NormalMode { Flat, Legacy, Smooth };
+
 	struct LegacyAssetLoadOptions
 	{
+		NormalMode Normals = NormalMode::Legacy;
+		float SmoothAngle = 100.0f;
 		bool FlipWinding = false;
 		bool IncludeAllLods = false;
 		bool IncludeHiddenFaces = false;
 		// Rigid tools use the original SMD vertex coordinates relative to the grip.
 		bool ItemLocalSpace = false;
+		bool StageObject = false;
 		bool IgnoreTexLink = false;
 		bool UseDiagnosticCheckerTexture = false;
 		bool UseDiagnosticSolidTexture = false;

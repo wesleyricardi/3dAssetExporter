@@ -219,6 +219,20 @@ namespace AssetExporter
 			return false;
 		}
 
+		if (options.StageObject)
+		{
+			std::map<std::string, BoneData> nodes;
+			if (!LoadBoneFile(modelPath, scene, nodes, error, {}, -1, -1, true)) return false;
+			if (scene.Nodes.size() != static_cast<std::size_t>(fileHeader.ObjCounter) ||
+				nodes.size() != scene.Nodes.size())
+			{
+				error = "Stage object requires unique node names.";
+				return false;
+			}
+			scene.SkinJointNodeIndices.clear();
+			scene.InverseBindMatrices.clear();
+			return LoadModel(modelPath, fileHeader, reader, scene, error, options, {});
+		}
 		if (sharedBones || options.ItemLocalSpace)
 		{
 			if (std::strncmp(fileHeader.Header, kModelHeader, sizeof(kModelHeader) - 1) != 0)
