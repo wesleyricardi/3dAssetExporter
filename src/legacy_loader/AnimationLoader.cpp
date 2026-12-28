@@ -109,10 +109,10 @@ namespace AssetExporter
 			}
 		}
 
-		std::string AppendHexByte(unsigned value)
+		std::string HexIndex(unsigned value)
 		{
 			char buf[8];
-			std::snprintf(buf, sizeof(buf), "%02X", value & 0xFFu);
+			std::snprintf(buf, sizeof(buf), "%02X", value);
 			return buf;
 		}
 
@@ -137,14 +137,15 @@ namespace AssetExporter
 					oss << "_" << skillName;
 				else
 					oss << "_skill";
-				oss << "_idx" << AppendHexByte(skillIndex);
+				oss << "_idx" << HexIndex(skillIndex);
 				++emitted;
 			}
 			return emitted > 0 ? oss.str() : std::string{};
 		}
 
-		std::string BuildItemSuffix(int itemCount, const unsigned char* itemCodes)
+		std::string BuildItemSuffix(const std::vector<int>& itemCodes)
 		{
+			const int itemCount = static_cast<int>(itemCodes.size());
 			if (itemCount <= 0)
 				return {};
 
@@ -153,10 +154,10 @@ namespace AssetExporter
 			const int limit = std::min(itemCount, 4);
 			for (int i = 0; i < limit; ++i)
 			{
-				if (itemCodes[i] == 0xFF)
+				if (itemCodes[i] < 0)
 					oss << "_none";
 				else
-					oss << "_idx" << AppendHexByte(itemCodes[i]);
+					oss << "_idx" << HexIndex(itemCodes[i]);
 			}
 			if (itemCount > limit)
 				oss << "_plus" << (itemCount - limit);
@@ -217,8 +218,7 @@ namespace AssetExporter
 			const std::string& weaponClipName,
 			const unsigned char* skillCodes,
 			std::size_t skillCodeCount,
-			int itemCount,
-			const unsigned char* itemCodes,
+			const std::vector<int>& itemCodes,
 			std::uint32_t jobBits,
 			int mapPosition,
 			int motionFrame,
@@ -246,7 +246,7 @@ namespace AssetExporter
 				parts.push_back(buf);
 			}
 
-			if (const std::string itemSuffix = BuildItemSuffix(itemCount, itemCodes); !itemSuffix.empty())
+			if (const std::string itemSuffix = BuildItemSuffix(itemCodes); !itemSuffix.empty())
 				parts.push_back(itemSuffix);
 
 			if (const std::string jobSuffix = BuildJobSuffix(jobBits); !jobSuffix.empty())
@@ -438,6 +438,26 @@ namespace AssetExporter
 		const std::uint32_t motionCount = readU32(kMotionCountOff);
 		if (motionCount > 512) return clips;
 
+		// The same 104-byte field stores BYTE[104] in the older client and
+		// WORD[52] in the newer one. Decide once per INX, including short lists
+		// like {0, 1} that are ambiguous in isolation. Prefer BYTE if uncertain.
+		bool wideItems = false;
+		for (std::uint32_t i = kChrmotionExt; i < motionCount; ++i)
+		{
+			const auto base = kMotionInfoOffset + i * kMotionEntrySize;
+			const auto count = readU32(base + 36);
+			if (count > 52) { wideItems = false; break; }
+			const auto* data = buf.data() + base + 40;
+			bool plausible = true;
+			for (std::uint32_t k = 0; k < count; ++k)
+			{
+				const int index = data[2*k] | (data[2*k + 1] << 8);
+				if (index >= 2000 && index != 0xffff) plausible = false; // MAX_ITEM
+				if (2*k >= count && index > 0 && index < 2000) wideItems = true;
+			}
+			if (!plausible) { wideItems = false; break; }
+		}
+
 		for (std::uint32_t i = 0; i < motionCount; ++i)
 		{
 			const std::size_t base = kMotionInfoOffset + i * kMotionEntrySize;
@@ -491,14 +511,21 @@ namespace AssetExporter
 			if (!name && weaponClipName.empty() && state != 0x150) continue;
 
 			AnimClip clip;
+			if (itemCodeCount > 0 && itemCodeCount <= (wideItems ? 52 : 104))
+			{
+				for (int k = 0; k < itemCodeCount; ++k)
+				{
+					const int index = wideItems ? (itemCodes[2*k] | (itemCodes[2*k + 1] << 8)) : itemCodes[k];
+					clip.ItemIndices.push_back(index == (wideItems ? 0xffff : 0xff) ? -1 : index);
+				}
+			}
 			clip.Name          = BuildClipName(
 				state,
 				name,
 				weaponClipName,
 				skillCodes,
 				8,
-				itemCodeCount,
-				itemCodes,
+				clip.ItemIndices,
 				jobBits,
 				mapPosition,
 				motionFrame,

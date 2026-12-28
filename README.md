@@ -154,6 +154,13 @@ Cada animação recortada pelo INX inclui `extras.inxEntry` (índice original),
 evento. Zero significa posição vazia. Os tempos em segundos são relativos ao
 início do clipe. Cabe ao jogo ler os eventos e controlar a repetição.
 
+Quando o INX define uma lista de itens, `extras.itemIndices` guarda os
+índices na tabela `sItem` do cliente. O valor `-1` indica desarmado. Esses
+índices dependem da versão da tabela e são distintos dos códigos de modelo
+como `WA114`. Os primeiros quatro aparecem em hexadecimal no nome do clipe.
+O leitor infere por arquivo se os 104 bytes guardam 52 índices de 16 bits
+ou 104 de 8 bits. Em caso de ambiguidade, usa a leitura legada de 8 bits.
+
 ### Iluminação de mapas
 
 O exportador conserva o segundo mapa estático multiplicativo com nome contendo

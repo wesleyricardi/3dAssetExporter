@@ -649,11 +649,18 @@ namespace AssetExporter
 				tinygltf::Value::Array times;
 				for (auto tick : srcAnim.EventTicks)
 					times.emplace_back(tick / 4800.0);
-				anim.extras = tinygltf::Value(tinygltf::Value::Object{
+				tinygltf::Value::Object metadata{
 					{ "inxEntry", tinygltf::Value(srcAnim.InxEntry) },
 					{ "loop", tinygltf::Value(srcAnim.Loop) },
 					{ "eventSeconds", tinygltf::Value(std::move(times)) }
-				});
+				};
+				if (!srcAnim.ItemIndices.empty())
+				{
+					tinygltf::Value::Array indices;
+					for (int item : srcAnim.ItemIndices) indices.emplace_back(item);
+					metadata.emplace("itemIndices", tinygltf::Value(std::move(indices)));
+				}
+				anim.extras = tinygltf::Value(std::move(metadata));
 			}
 
 			for (const LoadedAnimationChannel& srcChan : srcAnim.Channels)

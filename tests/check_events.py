@@ -39,3 +39,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert extras["eventSeconds"] == [t / 4800 for t in ticks]
         assert extras["loop"] == bool(struct.unpack_from("<I", raw, base + 160)[0])
     assert events > 0
+
+    # A legacy byte table occupies the same 104-byte field as WORD[52].
+    legacy = bytearray(raw)
+    for index in range(10, struct.unpack_from("<I", raw, 88460)[0]):
+        base = 396 + 172 * index
+        struct.pack_into("<I104s", legacy, base + 36, 4, bytes([0xff, 19, 33, 217]))
+    narrow = Path(tmp) / "legacy.inx"
+    narrow.write_bytes(legacy)
+    clips = export("M1Bip", "--motion-ini", narrow)
+    assert clips[38]["itemIndices"] == [-1, 19, 33, 217]

@@ -18,6 +18,7 @@ namespace AssetExporter
 		int   MotionFileIdx = 0;  // 0 = base bone file, >0 = weapon motion file index
 		std::uint32_t State = 0;
 		int EntryIndex      = -1;
+		std::vector<int> ItemIndices;
 	};
 
 	// Returns the human-readable animation state name for the given CHRMOTION_STATE value,
