@@ -202,7 +202,8 @@ namespace AssetExporter
 			{
 				tinygltf::Material material;
 				material.name = sourceMaterial.Name;
-				material.pbrMetallicRoughness.baseColorFactor = { 0.8, 0.8, 0.8, 1.0 };
+				const double opacity = (embedTextures && !forceOpaque) ? sourceMaterial.Opacity : 1.0;
+				material.pbrMetallicRoughness.baseColorFactor = { 0.8, 0.8, 0.8, opacity };
 				material.doubleSided = diagnosticDoubleSided ? true : sourceMaterial.DoubleSided;
 
 				if (!embedTextures)

@@ -35,6 +35,14 @@ def check(exe, client, folder):
     fighter = export(exe, client / "char/tmABCD/tmbB20.smd", folder,
                      "--bones", client / "char/tmABCD/m1.smb")
     assert len(fighter) == 3
+    magician = client / "char/tmABCD/MmhD01A.smd"
+    for flags, alpha in [((), 0.5), (("--force-opaque",), 1.0)]:
+        export(exe, magician, folder, "--bones", client / "char/tmABCD/m3.smb", *flags)
+        data = json.loads((folder / "MmhD01A.gltf").read_bytes())
+        for index in (3, 5):
+            mat = data["materials"][index]
+            assert mat["pbrMetallicRoughness"]["baseColorFactor"][3] == alpha
+            assert mat.get("alphaMode", "OPAQUE") == ("BLEND" if alpha < 1 else "OPAQUE")
     sea = export(exe, client / "Field/SeaA/SeaA.smd", folder)
     for mode, png in [*barba.values(), *fighter.values(), sea["stonestatue_h.bmp"]]:
         assert mode == "OPAQUE" and png.mode == "RGB"

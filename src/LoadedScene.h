@@ -25,6 +25,7 @@ namespace AssetExporter
 		bool AlphaMask = false;
 		bool AlphaBlend = false;
 		float AlphaCutoff = 0.5f;
+		float Opacity = 1.0f;
 	};
 
 	struct LoadedPrimitive

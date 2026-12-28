@@ -115,6 +115,13 @@ namespace AssetExporter
 				? EnsureDiagnosticSolidTexture(scene) : EnsureDiagnosticCheckerTexture(scene);
 			return material;
 		}
+		// Standard alpha blending multiplies texture alpha by material opacity.
+		// Keep this on the material: one bitmap can serve several opacities.
+		if (source.Header.BlendType == 1 && source.Header.Transparency > 0.0f)
+		{
+			material.Opacity = 1.0f - std::min(1.0f, source.Header.Transparency);
+			material.AlphaBlend = true;
+		}
 		if (!hasBase)
 			return material;
 
@@ -135,11 +142,11 @@ namespace AssetExporter
 		material.BaseColorTextureIndex = textureIndex;
 		if (textureIndex >= 0 && scene.Textures[textureIndex].Components == 4)
 		{
-			material.AlphaMask = explicitMask;
+			material.AlphaMask = explicitMask && material.Opacity == 1.0f;
 			material.AlphaCutoff = 60.0f / 255.0f;
 			// BLEND_ALPHA is the legacy default even on solid surfaces. Additive
 			// and color-based blend modes have no direct glTF equivalent.
-			material.AlphaBlend = !explicitMask && source.Header.BlendType == 1;
+			material.AlphaBlend = !material.AlphaMask && source.Header.BlendType == 1;
 		}
 		return material;
 	}
